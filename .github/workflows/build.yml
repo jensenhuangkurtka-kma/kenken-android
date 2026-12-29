@@ -22,9 +22,10 @@ jobs:
           docker run --rm \
             -e BUILDOZER_WARN_ON_ROOT=0 \
             -v "$PWD":/home/user/hostcwd \
+            -v "$HOME/.buildozer":/home/user/.buildozer \
             -w /home/user/hostcwd \
             kivy/buildozer:latest \
-            android debug
+            sh -c "yes | /home/user/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager 'build-tools;37.0.0' 'platforms;android-36' && buildozer android debug"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
