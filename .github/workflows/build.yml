@@ -26,6 +26,7 @@ jobs:
               rm -rf \$ANT_DIR
               mkdir -p \$PLAT
               tar -xzf /home/user/hostcwd/apache-ant-1.9.4-bin.tar.gz -C \$PLAT
+              buildozer android debug || true
               SDK=\$PLAT/android-sdk
               yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK \
                 'platforms;android-36' 'build-tools;34.0.0'
