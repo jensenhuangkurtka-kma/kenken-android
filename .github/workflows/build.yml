@@ -6,7 +6,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
+      - name: Preinstall stable Android build-tools
+        run: |
+          yes | sdkmanager --sdk_root="$HOME/.buildozer/android/platform/android-sdk" \
+            "build-tools;37.0.0" "platforms;android-36"
+        env:
+          ANDROID_SDK_ROOT: ${{ runner.temp }}/android-sdk
       - name: Build APK
         run: |
           docker run --rm \
