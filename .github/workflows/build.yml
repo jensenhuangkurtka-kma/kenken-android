@@ -7,27 +7,47 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Ant
+      - name: Cache buildozer dir (SDK/NDK/Ant)
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: buildozer-android-cache-v1
+
+      - name: Download Ant (with fallback)
         run: |
-          curl -fL --retry 5 --retry-delay 10 --retry-all-errors \
-            -o apache-ant-1.9.4-bin.tar.gz \
-            https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz
+          PLAT="$HOME/.buildozer/android/platform"
+          ANT_DIR="$PLAT/apache-ant-1.9.4"
+          if [ -f "$ANT_DIR/lib/ant.jar" ]; then
+            echo "Ant уже в кэше — пропускаю"
+            exit 0
+          fi
+          mkdir -p "$PLAT"
+          if curl -fL --retry 3 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+               -o /tmp/ant.tar.gz \
+               https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz; then
+            rm -rf "$ANT_DIR"
+            tar -xzf /tmp/ant.tar.gz -C "$PLAT"
+            echo "Ant скачан с archive.apache.org"
+          else
+            echo "archive.apache.org недоступен — ставлю ant из apt"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ant
+            rm -rf "$ANT_DIR"
+            cp -r /usr/share/ant "$ANT_DIR"
+            echo "Ant установлен из репозитория Ubuntu"
+          fi
 
       - name: Build APK
         run: |
           docker run --rm \
             --entrypoint /bin/bash \
             -v ${{ github.workspace }}:/home/user/hostcwd \
+            -v ~/.buildozer:/root/.buildozer \
             -w /home/user/hostcwd \
             kivy/buildozer:latest \
             -c "
-              PLAT=/root/.buildozer/android/platform
-              ANT_DIR=\$PLAT/apache-ant-1.9.4
-              rm -rf \$ANT_DIR
-              mkdir -p \$PLAT
-              tar -xzf /home/user/hostcwd/apache-ant-1.9.4-bin.tar.gz -C \$PLAT
               buildozer android debug || true
-              SDK=\$PLAT/android-sdk
+              SDK=/root/.buildozer/android/platform/android-sdk
               yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK \
                 'platforms;android-36' 'build-tools;34.0.0'
               buildozer android debug
