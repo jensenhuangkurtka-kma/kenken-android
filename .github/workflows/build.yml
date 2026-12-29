@@ -15,9 +15,33 @@ jobs:
             -w /home/user/hostcwd \
             kivy/buildozer:latest \
             -c "
-              apt-get update && apt-get install -y ant
-              SDK=/root/.buildozer/android/platform/android-sdk
-              yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK 'build-tools;34.0.0'
+              PLAT=/root/.buildozer/android/platform
+              ANT_DIR=\$PLAT/apache-ant-1.9.4
+              if [ ! -f \$ANT_DIR/lib/ant.jar ]; then
+                rm -rf \$ANT_DIR
+                ok=0
+                for i in 1 2 3 4 5; do
+                  if command -v curl >/dev/null 2>&1; then
+                    curl -fL --retry 3 --retry-delay 5 -o \$PLAT/ant.tar.gz \
+                      https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz \
+                      && ok=1 && break
+                  else
+                    wget -t 3 -O \$PLAT/ant.tar.gz \
+                      https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz \
+                      && ok=1 && break
+                  fi
+                  echo \"Ant: attempt \$i failed, waiting 15 seconds\"
+                  sleep 15
+                done
+                if [ \$ok != 1 ]; then
+                  echo 'Failed to download Ant after 5 attempts'; exit 1
+                fi
+                tar -xzf \$PLAT/ant.tar.gz -C \$PLAT
+                rm -f \$PLAT/ant.tar.gz
+              fi
+              SDK=\$PLAT/android-sdk
+              yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK \
+                'platforms;android-36' 'build-tools;34.0.0'
               buildozer android debug
             "
 
