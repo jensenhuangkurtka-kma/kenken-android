@@ -9,9 +9,11 @@ requirements = python3,kivy
 orientation = portrait
 fullscreen = 0
 android.permissions = WRITE_EXTERNAL_STORAGE
-android.api = 31
+android.api = 36
 android.minapi = 21
-android.ndk = 25b
+android.ndk = 28c
+android.build_tools_version = 34.0.0
+android.skip_update = True
 android.accept_sdk_license = True
 android.archs = arm64-v8a
 
