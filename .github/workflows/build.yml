@@ -12,7 +12,8 @@ jobs:
           docker run --rm \
             -e BUILDOZER_ALLOW_ROOT=1 \
             -v ${{ github.workspace }}:/home/user/hostcwd \
-            kivy/buildozer android debug
+            --entrypoint /bin/bash \
+            kivy/buildozer -c "pip install --quiet buildozer==1.6.0 && buildozer android debug"
 
       - name: Save APK
         uses: actions/upload-artifact@v4
