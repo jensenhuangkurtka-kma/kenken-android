@@ -15,6 +15,7 @@ jobs:
             -w /home/user/hostcwd \
             kivy/buildozer:latest \
             -c "
+              apt-get update && apt-get install -y ant
               SDK=/root/.buildozer/android/platform/android-sdk
               yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK 'build-tools;34.0.0'
               buildozer android debug
