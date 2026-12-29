@@ -7,6 +7,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download Ant
+        run: |
+          curl -fL --retry 5 --retry-delay 10 --retry-all-errors \
+            -o apache-ant-1.9.4-bin.tar.gz \
+            https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz
+
       - name: Build APK
         run: |
           docker run --rm \
@@ -17,32 +23,9 @@ jobs:
             -c "
               PLAT=/root/.buildozer/android/platform
               ANT_DIR=\$PLAT/apache-ant-1.9.4
-              if [ ! -f \$ANT_DIR/lib/ant.jar ]; then
-                rm -rf \$ANT_DIR
-                python3 - <<'PYEOF'
-import time, urllib.request, os
-
-url = 'https://archive.apache.org/dist/ant/binaries/apache-ant-1.9.4-bin.tar.gz'
-dest = '/root/.buildozer/android/platform/ant.tar.gz'
-ok = False
-for i in range(1, 8):
-    try:
-        print(f'Ant download: attempt {i}')
-        urllib.request.urlretrieve(url, dest)
-        ok = True
-        break
-    except Exception as e:
-        print(f'  failed: {e}')
-        try: os.remove(dest)
-        except OSError: pass
-        time.sleep(15)
-if not ok:
-    raise SystemExit('Failed to download Ant after 7 attempts')
-print('Ant downloaded OK')
-PYEOF
-                tar -xzf \$PLAT/ant.tar.gz -C \$PLAT
-                rm -f \$PLAT/ant.tar.gz
-              fi
+              rm -rf \$ANT_DIR
+              mkdir -p \$PLAT
+              tar -xzf /home/user/hostcwd/apache-ant-1.9.4-bin.tar.gz -C \$PLAT
               SDK=\$PLAT/android-sdk
               yes | \$SDK/tools/bin/sdkmanager --sdk_root=\$SDK \
                 'platforms;android-36' 'build-tools;34.0.0'
