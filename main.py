@@ -6,12 +6,13 @@ import threading
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
+from kivy.utils import platform
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
 from kivy.uix.button import Button
 from kivy.uix.togglebutton import ToggleButton
 from kivy.uix.spinner import Spinner
-from kivy.uix.widget import Widget
+from kivy.uix.relativelayout import RelativeLayout
 from kivy.uix.popup import Popup
 from kivy.uix.gridlayout import GridLayout
 from kivy.graphics import Color, Rectangle, Line
@@ -19,23 +20,24 @@ from kivy.core.text import Label as CoreLabel
 from kivy.metrics import dp
 
 Window.clearcolor = (0.93, 0.95, 0.98, 1)
+TEXT_DARK = (0.15, 0.17, 0.22, 1)
 
 
 class SearchBudgetExceeded(Exception):
     pass
 
 
-# ==================== АВТОПОДБОР ШРИФТА ДЛЯ КНОПОК ====================
+# ==================== АВТОПОДБОР ШРИФТА ====================
 
 def _fit_button_font(btn, max_fs=14, min_fs=7):
     if not btn.text or btn.width <= 0 or btn.height <= 0:
         return
     w = max(1, btn.width - dp(6))
     h = max(1, btn.height - dp(4))
-    fs_w = w / (len(btn.text) * 0.56)
-    fs_h = h * 0.62
-    fs = min(max_fs, fs_w, fs_h)
-    btn.font_size = dp(max(min_fs, fs))
+    fs_w = w / (max(1, len(btn.text)) * 0.58)
+    fs_h = h * 0.55
+    fs_px = min(dp(max_fs), fs_w, fs_h)
+    btn.font_size = max(dp(min_fs), fs_px)
 
 
 class FitButton(Button):
@@ -196,7 +198,7 @@ def choose_op(cells, sol, allowed_ops, rng):
     return rng.choice(options)
 
 
-def count_solutions(puzzle, n, limit=2, node_budget=None):
+def count_solutions(puzzle, n, limit=2, node_budget=1500):
     cell_cage = [[-1] * n for _ in range(n)]
     for cid, cg in enumerate(puzzle):
         for r, c in cg["cells"]:
@@ -351,9 +353,9 @@ def count_solutions(puzzle, n, limit=2, node_budget=None):
 
 DIFFICULTY = {
     "easy":   {"min_nodes": 0,   "max_singles": 4},
-    "medium": {"min_nodes": 50,  "max_singles": 2},
-    "hard":   {"min_nodes": 150, "max_singles": 1},
-    "expert": {"min_nodes": 300, "max_singles": 0},
+    "medium": {"min_nodes": 30,  "max_singles": 2},
+    "hard":   {"min_nodes": 80,  "max_singles": 1},
+    "expert": {"min_nodes": 150, "max_singles": 0},
 }
 
 SIZE_WEIGHTS = {
@@ -366,84 +368,68 @@ SIZE_WEIGHTS = {
 
 
 def generate_puzzle(n, max_cage_size, allowed_ops, difficulty,
-                    seed=None, max_tries=15, node_budget=8000,
-                    phase_time_limit=6.0, progress_cb=None):
+                    seed=None, progress_cb=None):
     if not allowed_ops:
         allowed_ops = {"+", "-", "*", "/"}
     allowed_ops = set(allowed_ops)
+
     if not (allowed_ops & {"+", "*"}):
         max_cage_size = 2
+
     max_cage_size = max(2, min(max_cage_size, n))
     dp_cfg = DIFFICULTY.get(difficulty, DIFFICULTY["medium"])
     rng = random.Random(seed)
     best = None
 
-    ladder = [
-        (max_cage_size, dp_cfg["max_singles"], dp_cfg["min_nodes"]),
-        (max_cage_size, dp_cfg["max_singles"] + 2, dp_cfg["min_nodes"] // 4),
-        (max_cage_size, dp_cfg["max_singles"] + 4, 0),
+    phases = [
+        (max_cage_size, dp_cfg["max_singles"], dp_cfg["min_nodes"], 6),
+        (min(max_cage_size, 3), dp_cfg["max_singles"] + 2, 0, 8),
+        (2, max(dp_cfg["max_singles"], 1 if n % 2 else 0) + 2, 0, 12),
     ]
-    if max_cage_size > 3:
-        ladder.append((3, dp_cfg["max_singles"] + 3, 0))
-    ladder.append((2, max(dp_cfg["max_singles"], 1 if n % 2 else 0) + 2, 0))
 
-    for phase, (mc, ms, mn) in enumerate(ladder):
+    for phase_idx, (mc, ms, mn, tries) in enumerate(phases):
         if n % 2 == 1 and mc == 2 and ms == 0:
             ms = 1
-        size_weights = SIZE_WEIGHTS.get(mc, SIZE_WEIGHTS[6])
-        phase_start = time.time()
-        phase_best = None
-        reason = "попытки кончились"
 
-        for attempt in range(1, max_tries + 1):
-            if time.time() - phase_start > phase_time_limit:
-                reason = "лимит времени"
-                break
+        size_weights = SIZE_WEIGHTS.get(mc, SIZE_WEIGHTS[6])
+
+        for attempt in range(1, tries + 1):
             if progress_cb:
-                progress_cb(
-                    f"Фаза {phase + 1}/{len(ladder)} (клетка<={mc}, одиночек<={ms}), "
-                    f"попытка {attempt}/{max_tries}"
-                )
+                progress_cb(f"Шаг {phase_idx + 1}/3 (клетка≤{mc}), попытка {attempt}/{tries}")
+
             sol = random_latin(n, rng)
             cages = build_cages(n, sol, rng, mc, size_weights)
             cages = merge_singles(n, cages, sol, mc)
+
             singles = sum(1 for c in cages if len(c) == 1)
             if singles > ms:
                 continue
+
             puzzle = []
             for cage in cages:
                 op, target = choose_op(cage, sol, allowed_ops, rng)
                 puzzle.append({"cells": list(cage), "op": op, "target": target})
+
             try:
-                cnt, nodes = count_solutions(puzzle, n, limit=2, node_budget=node_budget)
+                cnt, nodes = count_solutions(puzzle, n, limit=2, node_budget=1500)
             except SearchBudgetExceeded:
                 continue
+
             if cnt != 1:
                 continue
-            if phase_best is None or nodes > phase_best[0]:
-                phase_best = (nodes, sol, puzzle)
+
             if best is None or nodes > best[0]:
                 best = (nodes, sol, puzzle)
-            if nodes >= mn:
+
+            if phase_idx > 0 or nodes >= mn or attempt >= 2:
                 if progress_cb:
-                    progress_cb(
-                        f"Готово: фаза {phase + 1}, попытка {attempt}, узлов={nodes}"
-                    )
+                    progress_cb(f"Готово (шаг {phase_idx + 1}, узлов={nodes})")
                 return sol, puzzle, nodes
-        if phase_best is not None and progress_cb:
-            progress_cb(
-                f"Фаза {phase + 1}: лучший узлов={phase_best[0]} ({reason})"
-            )
 
     if best is not None:
-        if progress_cb:
-            progress_cb(f"Fallback: узлов={best[0]}")
         return best[1], best[2], best[0]
 
-    raise RuntimeError(
-        f"Не удалось сгенерировать {n}x{n} с такими параметрами. "
-        f"Попробуйте другой размер, сложность или набор действий."
-    )
+    raise RuntimeError("Не удалось сгенерировать. Попробуйте клетку 3 или easy.")
 
 
 # ==================== ПОМОЩНИКИ ====================
@@ -625,7 +611,7 @@ def compute_errors(n, puzzle, user_grid, solution):
 
 # ==================== ВИДЖЕТ ПОЛЯ ====================
 
-class KenKenWidget(Widget):
+class KenKenWidget(RelativeLayout):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.puzzle = None
@@ -679,7 +665,7 @@ class KenKenWidget(Widget):
         if not self.puzzle or self.width <= 0 or self.height <= 0:
             return None
         n = self.n
-        pad = dp(8)
+        pad = dp(6)
         avail = min(self.width, self.height) - 2 * pad
         if avail <= 0:
             return None
@@ -700,10 +686,12 @@ class KenKenWidget(Widget):
             return super().on_touch_down(touch)
         x0, y0, cell = geom
         n = self.n
-        if touch.x < x0 or touch.x >= x0 + n * cell or touch.y < y0 or touch.y >= y0 + n * cell:
+        lx = touch.x - self.x
+        ly = touch.y - self.y
+        if lx < x0 or lx >= x0 + n * cell or ly < y0 or ly >= y0 + n * cell:
             return super().on_touch_down(touch)
-        c = int((touch.x - x0) / cell)
-        r = n - 1 - int((touch.y - y0) / cell)
+        c = int((lx - x0) / cell)
+        r = n - 1 - int((ly - y0) / cell)
         if 0 <= r < n and 0 <= c < n:
             self.selected = (r, c)
             self.redraw()
@@ -712,89 +700,90 @@ class KenKenWidget(Widget):
 
     def redraw(self):
         self.canvas.clear()
-        Color(1, 1, 1, 1)
-        Rectangle(pos=(0, 0), size=self.size)
+        with self.canvas:
+            Color(1, 1, 1, 1)
+            Rectangle(pos=(0, 0), size=self.size)
 
-        if not self.puzzle:
-            self._draw_text('Нажмите «Сгенерировать»',
-                            self.width / 2, self.height / 2,
-                            dp(16), (0.5, 0.5, 0.5, 1), 'center')
-            return
+            if not self.puzzle:
+                self._draw_text('Нажмите «Сгенерировать»',
+                                self.width / 2, self.height / 2,
+                                dp(16), (0.5, 0.5, 0.5, 1), 'center')
+                return
 
-        geom = self._cell_geometry()
-        if geom is None:
-            return
-        x0, y0, cell = geom
-        n = self.n
-        owner = build_owner(self.puzzle, n)
-        labels = build_labels(self.puzzle)
+            geom = self._cell_geometry()
+            if geom is None:
+                return
+            x0, y0, cell = geom
+            n = self.n
+            owner = build_owner(self.puzzle, n)
+            labels = build_labels(self.puzzle)
 
-        Color(0.85, 0.85, 0.85, 1)
-        for i in range(n + 1):
-            x = x0 + i * cell
-            Line(points=[x, y0, x, y0 + n * cell], width=max(1, cell * 0.01))
-            y = y0 + i * cell
-            Line(points=[x0, y, x0 + n * cell, y], width=max(1, cell * 0.01))
+            Color(0.85, 0.85, 0.85, 1)
+            for i in range(n + 1):
+                x = x0 + i * cell
+                Line(points=[x, y0, x, y0 + n * cell], width=max(1, cell * 0.01))
+                y = y0 + i * cell
+                Line(points=[x0, y, x0 + n * cell, y], width=max(1, cell * 0.01))
 
-        Color(0, 0, 0, 1)
-        w_thick = max(dp(2), cell * 0.05)
-        for r in range(n):
-            for c in range(n):
-                cid = owner[r][c]
-                x1 = x0 + c * cell
-                y1 = y0 + (n - 1 - r) * cell
-                x2 = x1 + cell
-                y2 = y1 + cell
-                if c == n - 1 or owner[r][c + 1] != cid:
-                    Line(points=[x2, y1, x2, y2], width=w_thick)
-                if r == n - 1 or owner[r + 1][c] != cid:
-                    Line(points=[x1, y1, x2, y1], width=w_thick)
-                if c == 0 or owner[r][c - 1] != cid:
-                    Line(points=[x1, y1, x1, y2], width=w_thick)
-                if r == 0 or owner[r - 1][c] != cid:
-                    Line(points=[x1, y2, x2, y2], width=w_thick)
-
-        if not self.show_solution and self.error_cells:
-            Color(1, 0, 0, 0.2)
-            for (r, c) in self.error_cells:
-                x1 = x0 + c * cell
-                y1 = y0 + (n - 1 - r) * cell
-                Rectangle(pos=(x1, y1), size=(cell, cell))
-
-        fs_op = max(dp(8), cell * 0.18)
-        for (r, c), label in labels.items():
-            x1 = x0 + c * cell
-            y2 = y0 + (n - 1 - r) * cell + cell
-            self._draw_text(label, x1 + dp(2), y2 - dp(1), fs_op,
-                            (0.1, 0.1, 0.1, 1), 'tl')
-
-        fs_num = max(dp(14), cell * 0.45)
-        if self.show_solution and self.solution:
+            Color(0, 0, 0, 1)
+            w_thick = max(dp(2), cell * 0.05)
             for r in range(n):
                 for c in range(n):
+                    cid = owner[r][c]
                     x1 = x0 + c * cell
                     y1 = y0 + (n - 1 - r) * cell
-                    self._draw_text(str(self.solution[r][c]),
-                                    x1 + cell / 2, y1 + cell / 2,
-                                    fs_num, (0.07, 0.27, 0.53, 1), 'center')
-        elif self.user_grid:
-            for r in range(n):
-                for c in range(n):
-                    d = self.user_grid[r][c]
-                    if d == 0:
-                        continue
-                    color = (0.8, 0.1, 0.1, 1) if (r, c) in self.error_cells else (0.1, 0.1, 0.1, 1)
-                    x1 = x0 + c * cell
-                    y1 = y0 + (n - 1 - r) * cell
-                    self._draw_text(str(d), x1 + cell / 2, y1 + cell / 2,
-                                    fs_num, color, 'center')
+                    x2 = x1 + cell
+                    y2 = y1 + cell
+                    if c == n - 1 or owner[r][c + 1] != cid:
+                        Line(points=[x2, y1, x2, y2], width=w_thick)
+                    if r == n - 1 or owner[r + 1][c] != cid:
+                        Line(points=[x1, y1, x2, y1], width=w_thick)
+                    if c == 0 or owner[r][c - 1] != cid:
+                        Line(points=[x1, y1, x1, y2], width=w_thick)
+                    if r == 0 or owner[r - 1][c] != cid:
+                        Line(points=[x1, y2, x2, y2], width=w_thick)
 
-        if not self.show_solution and self.selected:
-            r, c = self.selected
-            x1 = x0 + c * cell
-            y1 = y0 + (n - 1 - r) * cell
-            Color(1, 0.75, 0, 1)
-            Line(rectangle=(x1, y1, cell, cell), width=max(dp(2), cell * 0.05))
+            if not self.show_solution and self.error_cells:
+                Color(1, 0, 0, 0.22)
+                for (r, c) in self.error_cells:
+                    x1 = x0 + c * cell
+                    y1 = y0 + (n - 1 - r) * cell
+                    Rectangle(pos=(x1, y1), size=(cell, cell))
+
+            fs_op = max(dp(7), cell * 0.18)
+            for (r, c), label in labels.items():
+                x1 = x0 + c * cell
+                y2 = y0 + (n - 1 - r) * cell + cell
+                self._draw_text(label, x1 + dp(2), y2 - dp(1), fs_op,
+                                (0.1, 0.1, 0.1, 1), 'tl')
+
+            fs_num = max(dp(13), cell * 0.45)
+            if self.show_solution and self.solution:
+                for r in range(n):
+                    for c in range(n):
+                        x1 = x0 + c * cell
+                        y1 = y0 + (n - 1 - r) * cell
+                        self._draw_text(str(self.solution[r][c]),
+                                        x1 + cell / 2, y1 + cell / 2,
+                                        fs_num, (0.07, 0.27, 0.53, 1), 'center')
+            elif self.user_grid:
+                for r in range(n):
+                    for c in range(n):
+                        d = self.user_grid[r][c]
+                        if d == 0:
+                            continue
+                        color = (0.8, 0.1, 0.1, 1) if (r, c) in self.error_cells else (0.1, 0.1, 0.1, 1)
+                        x1 = x0 + c * cell
+                        y1 = y0 + (n - 1 - r) * cell
+                        self._draw_text(str(d), x1 + cell / 2, y1 + cell / 2,
+                                        fs_num, color, 'center')
+
+            if not self.show_solution and self.selected:
+                r, c = self.selected
+                x1 = x0 + c * cell
+                y1 = y0 + (n - 1 - r) * cell
+                Color(1, 0.75, 0, 1)
+                Line(rectangle=(x1, y1, cell, cell), width=max(dp(2), cell * 0.05))
 
 
 # ==================== ПРИЛОЖЕНИЕ ====================
@@ -803,27 +792,33 @@ class KenKenApp(App):
     def build(self):
         self.title = 'KenKen'
 
-        # Верхний отступ dp(34) — под статус-бар Android (edge-to-edge на API 35/36)
-        root = BoxLayout(orientation='vertical',
-                         padding=[dp(6), dp(34), dp(6), dp(8)],
-                         spacing=dp(4))
+        if platform == 'android':
+            pad = [dp(6), dp(36), dp(6), dp(20)]
+        else:
+            pad = [dp(6), dp(6), dp(6), dp(6)]
+
+        root = BoxLayout(orientation='vertical', padding=pad, spacing=dp(4))
 
         # --- Строка 1: параметры ---
         row1 = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(4))
 
-        l1 = Label(text='Поле', size_hint_x=None, width=dp(36),
-                   font_size=dp(12), shorten=True)
+        l1 = Label(text='Поле', size_hint_x=None, width=dp(38),
+                   font_size=dp(12), color=TEXT_DARK)
         self.sp_grid = Spinner(text='9', values=('4', '5', '6', '7', '8', '9'),
                                size_hint_x=None, width=dp(46), font_size=dp(12))
-        l2 = Label(text='Клет.', size_hint_x=None, width=dp(38),
-                   font_size=dp(12), shorten=True)
-        self.sp_cage = Spinner(text='4', values=('2', '3', '4', '5', '6'),
+        self.sp_grid.bind(text=self.on_grid_spinner_change)
+
+        l2 = Label(text='Клет.', size_hint_x=None, width=dp(40),
+                   font_size=dp(12), color=TEXT_DARK)
+        self.sp_cage = Spinner(text='3', values=('2', '3', '4', '5', '6'),
                                size_hint_x=None, width=dp(46), font_size=dp(12))
-        l3 = Label(text='Сложн.', size_hint_x=None, width=dp(44),
-                   font_size=dp(12), shorten=True)
+
+        l3 = Label(text='Сложн.', size_hint_x=None, width=dp(48),
+                   font_size=dp(12), color=TEXT_DARK)
         self.sp_diff = Spinner(text='medium',
                                values=('easy', 'medium', 'hard', 'expert'),
                                size_hint_x=1, font_size=dp(12))
+
         for w in (l1, self.sp_grid, l2, self.sp_cage, l3, self.sp_diff):
             row1.add_widget(w)
         root.add_widget(row1)
@@ -886,6 +881,7 @@ class KenKenApp(App):
         # --- Статус ---
         self.status = Label(text='Готово к генерации', size_hint_y=None,
                             height=dp(24), font_size=dp(11),
+                            color=TEXT_DARK,
                             halign='center', valign='middle', shorten=True)
         self.status.bind(size=lambda *a: setattr(self.status, 'text_size', (self.status.width, None)))
         root.add_widget(self.status)
@@ -899,6 +895,14 @@ class KenKenApp(App):
             request_permissions([Permission.WRITE_EXTERNAL_STORAGE])
         except Exception:
             pass
+
+    def on_grid_spinner_change(self, instance, value):
+        try:
+            n = int(value)
+        except Exception:
+            return
+        if 4 <= n <= 9:
+            self.rebuild_digits(n)
 
     def rebuild_digits(self, n):
         self.digit_grid.clear_widgets()
@@ -1113,7 +1117,7 @@ class KenKenApp(App):
 
             content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
             lbl = Label(text=f'Файл сохранён:\n{path}', halign='center', valign='middle',
-                        font_size=dp(13))
+                        font_size=dp(13), color=TEXT_DARK)
             lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
             content.add_widget(lbl)
 
@@ -1142,7 +1146,8 @@ class KenKenApp(App):
 
     def show_popup(self, title, message):
         content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
-        lbl = Label(text=str(message), halign='center', valign='middle', font_size=dp(13))
+        lbl = Label(text=str(message), halign='center', valign='middle',
+                    font_size=dp(13), color=TEXT_DARK)
         lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
         content.add_widget(lbl)
         btn = FitButton(text='OK', size_hint_y=None, height=dp(42), max_fs=14)
