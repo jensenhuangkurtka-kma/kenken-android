@@ -34,7 +34,8 @@ THEMES = {
         "op_text": (0.1, 0.1, 0.1, 1),
         "num_user": (0.1, 0.1, 0.1, 1),
         "num_sol": (0.07, 0.27, 0.53, 1),
-        "num_note": (0.35, 0.38, 0.45, 1),
+        "num_note": (0.22, 0.32, 0.48, 1),
+        "num_excl": (0.78, 0.18, 0.18, 1),
         "error_bg": (1, 0, 0, 0.22),
         "error_text": (0.8, 0.1, 0.1, 1),
         "warn_bg": (1, 0.85, 0.3, 0.35),
@@ -54,7 +55,8 @@ THEMES = {
         "op_text": (0.85, 0.88, 0.95, 1),
         "num_user": (0.95, 0.95, 0.95, 1),
         "num_sol": (0.40, 0.75, 1.0, 1),
-        "num_note": (0.60, 0.66, 0.75, 1),
+        "num_note": (0.60, 0.72, 0.90, 1),
+        "num_excl": (1.0, 0.38, 0.38, 1),
         "error_bg": (1, 0.2, 0.2, 0.35),
         "error_text": (1.0, 0.35, 0.35, 1),
         "warn_bg": (1, 0.75, 0.2, 0.30),
@@ -790,6 +792,7 @@ class KenKenWidget(RelativeLayout):
         self.solved = False
         self.user_grid = []
         self.notes = []
+        self.excl = []
         self.flash_cells = set()
         self._flash_frames = []
         self._flash_idx = 0
@@ -811,6 +814,7 @@ class KenKenWidget(RelativeLayout):
         self.n = n
         self.user_grid = [[0] * n for _ in range(n)]
         self.notes = [[set() for _ in range(n)] for _ in range(n)]
+        self.excl = [[set() for _ in range(n)] for _ in range(n)]
         self.selected = None
         self.error_cells = set()
         self.warn_cells = set()
@@ -861,10 +865,10 @@ class KenKenWidget(RelativeLayout):
 
     def _draw_text(self, text, x, y, font_size, color=(0, 0, 0, 1), anchor='bl'):
         if text is None or str(text) == '':
-            return
+            return None
         tex = self._get_texture(text, font_size)
         if tex is None:
-            return
+            return None
         if anchor == 'center':
             x -= tex.width / 2
             y -= tex.height / 2
@@ -872,6 +876,7 @@ class KenKenWidget(RelativeLayout):
             y -= tex.height
         Color(*color)
         Rectangle(texture=tex, pos=(x, y), size=tex.size)
+        return tex
 
     def _cell_geometry(self):
         if not self.puzzle or self.width <= 0 or self.height <= 0:
@@ -981,11 +986,12 @@ class KenKenWidget(RelativeLayout):
                     if r == 0 or owner[r - 1][c] != cid:
                         Line(points=[x1, y2, x2, y2], width=w_thick)
 
-            fs_op = max(dp(7), cell * 0.18)
+            # Арифметическая метка — строго в верхней зоне клетки
+            fs_op = max(dp(6.5), cell * 0.175)
             for (r, c), label in labels.items():
                 x1 = x0 + c * cell
                 y2 = y0 + (n - 1 - r) * cell + cell
-                self._draw_text(label, x1 + dp(2), y2 - dp(1), fs_op,
+                self._draw_text(label, x1 + dp(1.5), y2 - dp(1.0), fs_op,
                                 theme["op_text"], 'tl')
 
             if self.show_solution and self.solution:
@@ -999,24 +1005,46 @@ class KenKenWidget(RelativeLayout):
                                         fs_num, theme["num_sol"], 'center')
             elif self.user_grid:
                 fs_num = max(dp(13), cell * 0.45)
-                fs_note = max(dp(7), cell * 0.22)
+                fs_note = max(dp(6.0), cell * 0.19)
                 note_col = theme["num_note"]
+                excl_col = theme["num_excl"]
                 for r in range(n):
                     for c in range(n):
                         d = self.user_grid[r][c]
                         x1 = x0 + c * cell
                         y1 = y0 + (n - 1 - r) * cell
                         if d == 0:
-                            notes = self.notes[r] if r < len(self.notes) else []
-                            nset = notes[c] if c < len(notes) else set()
-                            if nset:
-                                for idx, dd in enumerate(sorted(nset)):
+                            notes_row = self.notes[r] if r < len(self.notes) else []
+                            nset = notes_row[c] if c < len(notes_row) else set()
+                            excl_row = self.excl[r] if r < len(self.excl) else []
+                            eset = excl_row[c] if c < len(excl_row) else set()
+                            if nset or eset:
+                                # Нижняя зона клетки (под арифметикой): 3×3
+                                area_left = x1 + cell * 0.04
+                                area_width = cell * 0.92
+                                area_bottom = y1 + cell * 0.04
+                                area_height = cell * 0.64
+                                for dd in range(1, n + 1):
+                                    is_cand = dd in nset
+                                    is_excl = dd in eset
+                                    if not is_cand and not is_excl:
+                                        continue
+                                    idx = dd - 1
                                     col_i = idx % 3
                                     row_i = idx // 3
-                                    nx = x1 + cell * (0.18 + col_i * 0.32)
-                                    ny = y1 + cell * (0.82 - row_i * 0.30)
-                                    self._draw_text(str(dd), nx, ny, fs_note,
-                                                    note_col, 'center')
+                                    nx = area_left + area_width * (col_i + 0.5) / 3.0
+                                    ny = area_bottom + area_height * (2 - row_i + 0.5) / 3.0
+                                    if is_cand:
+                                        self._draw_text(str(dd), nx, ny, fs_note,
+                                                        note_col, 'center')
+                                    else:
+                                        tex = self._draw_text(str(dd), nx, ny, fs_note,
+                                                              excl_col, 'center')
+                                        if tex is not None:
+                                            half_w = max(dp(4), tex.width * 0.45)
+                                            Color(*excl_col)
+                                            Line(points=[nx - half_w, ny, nx + half_w, ny],
+                                                 width=max(dp(1), cell * 0.025))
                             continue
                         color = theme["error_text"] if (r, c) in self.error_cells else theme["num_user"]
                         self._draw_text(str(d), x1 + cell / 2, y1 + cell / 2,
@@ -1058,6 +1086,7 @@ class KenKenApp(App):
         self.play_seconds = 0.0
         self._counted = False
         self.notes_mode = False
+        self.excl_mode = False
         self._resize_ev = None
         self._timer_ev = None
 
@@ -1106,7 +1135,7 @@ class KenKenApp(App):
         self.widget.size_hint_y = 1
         root.add_widget(self.widget)
 
-        # --- Цифровая панель (6 колонок -> 2 ряда для 9x9) ---
+        # --- Цифровая панель (6 колонок) ---
         self.digit_grid = GridLayout(cols=6, size_hint_y=None,
                                      spacing=dp(2), padding=dp(1))
         root.add_widget(self.digit_grid)
@@ -1274,7 +1303,7 @@ class KenKenApp(App):
             return
         try:
             data = {
-                'version': 2,
+                'version': 3,
                 'theme': self.theme_mode,
                 'n': int(self.sp_grid.text),
                 'max_cage': int(self.sp_cage.text),
@@ -1283,12 +1312,14 @@ class KenKenApp(App):
                 'hints_on': self.tb_hints.state == 'down',
                 'show_solution': bool(self.widget.show_solution),
                 'notes_mode': bool(getattr(self, 'notes_mode', False)),
+                'excl_mode': bool(getattr(self, 'excl_mode', False)),
                 'play_seconds': float(getattr(self, 'play_seconds', 0.0)),
                 'stats': dict(getattr(self, 'stats', {})),
                 'puzzle': None,
                 'solution': None,
                 'user_grid': None,
                 'notes': None,
+                'excl': None,
                 'selected': list(self.widget.selected) if self.widget.selected else None,
             }
             if self.widget.puzzle:
@@ -1305,6 +1336,10 @@ class KenKenApp(App):
                 data['user_grid'] = self.widget.user_grid
                 data['notes'] = [
                     [sorted(self.widget.notes[r][c]) for c in range(n)]
+                    for r in range(n)
+                ]
+                data['excl'] = [
+                    [sorted(self.widget.excl[r][c]) for c in range(n)]
                     for r in range(n)
                 ]
 
@@ -1350,6 +1385,7 @@ class KenKenApp(App):
 
             self.play_seconds = float(data.get('play_seconds', 0.0) or 0.0)
             self.notes_mode = bool(data.get('notes_mode', False))
+            self.excl_mode = bool(data.get('excl_mode', False))
 
             ops = set(data.get('ops', ['+', '-', '*', '/']))
             self.tb_add.state = 'down' if '+' in ops else 'normal'
@@ -1381,25 +1417,28 @@ class KenKenApp(App):
                 else:
                     self.widget.user_grid = [[0] * n for _ in range(n)]
 
-                parsed_notes = [[set() for _ in range(n)] for _ in range(n)]
-                notes_raw = data.get('notes')
-                if isinstance(notes_raw, list) and len(notes_raw) == n:
-                    for r in range(n):
-                        row = notes_raw[r]
-                        if isinstance(row, list) and len(row) == n:
-                            for c in range(n):
-                                vals = row[c]
-                                if isinstance(vals, list):
-                                    s = set()
-                                    for x in vals:
-                                        try:
-                                            iv = int(x)
-                                            if 1 <= iv <= n:
-                                                s.add(iv)
-                                        except Exception:
-                                            pass
-                                    parsed_notes[r][c] = s
-                self.widget.notes = parsed_notes
+                def parse_sets(raw):
+                    res = [[set() for _ in range(n)] for _ in range(n)]
+                    if isinstance(raw, list) and len(raw) == n:
+                        for r in range(n):
+                            row = raw[r]
+                            if isinstance(row, list) and len(row) == n:
+                                for c in range(n):
+                                    vals = row[c]
+                                    if isinstance(vals, list):
+                                        s = set()
+                                        for x in vals:
+                                            try:
+                                                iv = int(x)
+                                                if 1 <= iv <= n:
+                                                    s.add(iv)
+                                            except Exception:
+                                                pass
+                                        res[r][c] = s
+                    return res
+
+                self.widget.notes = parse_sets(data.get('notes'))
+                self.widget.excl = parse_sets(data.get('excl'))
 
                 sel = data.get('selected')
                 if sel and len(sel) == 2:
@@ -1490,12 +1529,17 @@ class KenKenApp(App):
         notes_btn = FitToggleButton(
             text='Заметки', max_fs=11, min_fs=8,
             state='down' if getattr(self, 'notes_mode', False) else 'normal')
-        notes_btn.bind(on_release=self.on_toggle_notes)
+        notes_btn.bind(state=self.on_toggle_notes)
         self.digit_grid.add_widget(notes_btn)
+        excl_btn = FitToggleButton(
+            text='Искл.', max_fs=11, min_fs=8,
+            state='down' if getattr(self, 'excl_mode', False) else 'normal')
+        excl_btn.bind(state=self.on_toggle_excl)
+        self.digit_grid.add_widget(excl_btn)
         erase = FitButton(text='Стереть', max_fs=11, min_fs=8)
         erase.bind(on_release=lambda inst: self.on_erase())
         self.digit_grid.add_widget(erase)
-        rows = (n + 2 + 5) // 6
+        rows = (n + 3 + 5) // 6
         s = getattr(self, 'ui_scale', 1.0)
         self.digit_grid.height = rows * dp(36 * s) + dp(4 * s)
         theme = getattr(self, 'theme', THEMES['light'])
@@ -1505,8 +1549,24 @@ class KenKenApp(App):
             if hasattr(d_btn, 'update_scale'):
                 d_btn.update_scale(s)
 
-    def on_toggle_notes(self, instance):
-        self.notes_mode = (instance.state == 'down')
+    def on_toggle_notes(self, instance, value):
+        self.notes_mode = (value == 'down')
+        if not self.notes_mode and self.excl_mode:
+            self.excl_mode = False
+            for ch in self.digit_grid.children:
+                if isinstance(ch, FitToggleButton) and ch.text == 'Искл.':
+                    ch.state = 'normal'
+                    break
+        self.save_state()
+
+    def on_toggle_excl(self, instance, value):
+        self.excl_mode = (value == 'down')
+        if self.excl_mode and not self.notes_mode:
+            self.notes_mode = True
+            for ch in self.digit_grid.children:
+                if isinstance(ch, FitToggleButton) and ch.text == 'Заметки':
+                    ch.state = 'down'
+                    break
         self.save_state()
 
     # ---------- История и отмена ----------
@@ -1519,7 +1579,8 @@ class KenKenApp(App):
         self.history.append((
             'cell', r, c,
             self.widget.user_grid[r][c],
-            set(self.widget.notes[r][c])
+            set(self.widget.notes[r][c]),
+            set(self.widget.excl[r][c]),
         ))
         self._trim_history()
         self.btn_undo.disabled = False
@@ -1529,6 +1590,7 @@ class KenKenApp(App):
             'clear',
             [list(row) for row in self.widget.user_grid],
             [[set(ns) for ns in row] for row in self.widget.notes],
+            [[set(es) for es in row] for row in self.widget.excl],
             self.widget.selected
         ))
         self._trim_history()
@@ -1544,13 +1606,15 @@ class KenKenApp(App):
             return
         entry = self.history.pop()
         if entry[0] == 'cell':
-            _, r, c, val, notes = entry
+            _, r, c, val, notes, excl = entry
             self.widget.user_grid[r][c] = val
             self.widget.notes[r][c] = set(notes)
+            self.widget.excl[r][c] = set(excl)
         else:
-            _, grid, notes, sel = entry
+            _, grid, notes, excl, sel = entry
             self.widget.user_grid = [list(row) for row in grid]
             self.widget.notes = [[set(ns) for ns in row] for row in notes]
+            self.widget.excl = [[set(es) for es in row] for row in excl]
             self.widget.selected = sel
         if not self.history:
             self.btn_undo.disabled = True
@@ -1573,12 +1637,21 @@ class KenKenApp(App):
         if self.notes_mode:
             if self.widget.user_grid[r][c] != 0:
                 return
-            notes = self.widget.notes[r][c]
             self._push_history(r, c)
-            if d in notes:
-                notes.discard(d)
+            notes = self.widget.notes[r][c]
+            excl = self.widget.excl[r][c]
+            if self.excl_mode:
+                if d in excl:
+                    excl.discard(d)
+                else:
+                    excl.add(d)
+                    notes.discard(d)
             else:
-                notes.add(d)
+                if d in notes:
+                    notes.discard(d)
+                else:
+                    notes.add(d)
+                    excl.discard(d)
             self.widget.redraw()
             self.save_state()
             return
@@ -1589,6 +1662,7 @@ class KenKenApp(App):
             self._push_history(r, c)
             self.widget.user_grid[r][c] = d
             self.widget.notes[r][c].clear()
+            self.widget.excl[r][c].clear()
         self.update_errors()
 
     def on_erase(self):
@@ -1599,14 +1673,21 @@ class KenKenApp(App):
         if self.widget.selected is None:
             return
         r, c = self.widget.selected
-        if self.widget.user_grid[r][c] == 0 and not self.widget.notes[r][c]:
+        if (self.widget.user_grid[r][c] == 0
+                and not self.widget.notes[r][c]
+                and not self.widget.excl[r][c]):
             return
         self._push_history(r, c)
         if self.notes_mode:
-            self.widget.notes[r][c].clear()
+            if self.excl_mode:
+                self.widget.excl[r][c].clear()
+            else:
+                self.widget.notes[r][c].clear()
+                self.widget.excl[r][c].clear()
         else:
             self.widget.user_grid[r][c] = 0
             self.widget.notes[r][c].clear()
+            self.widget.excl[r][c].clear()
         self.update_errors()
 
     # ---------- Таймер и статус ----------
@@ -1728,6 +1809,9 @@ class KenKenApp(App):
         n = self.widget.n
         self.widget.user_grid = [[0] * n for _ in range(n)]
         for row in self.widget.notes:
+            for s in row:
+                s.clear()
+        for row in self.widget.excl:
             for s in row:
                 s.clear()
         self.widget.error_cells = set()
