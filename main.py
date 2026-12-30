@@ -1,6 +1,5 @@
 import os
 import json
-import time
 import random
 import threading
 
@@ -35,8 +34,10 @@ THEMES = {
         "op_text": (0.1, 0.1, 0.1, 1),
         "num_user": (0.1, 0.1, 0.1, 1),
         "num_sol": (0.07, 0.27, 0.53, 1),
+        "num_note": (0.35, 0.38, 0.45, 1),
         "error_bg": (1, 0, 0, 0.22),
         "error_text": (0.8, 0.1, 0.1, 1),
+        "warn_bg": (1, 0.85, 0.3, 0.35),
         "selected": (1, 0.75, 0, 1),
         "btn_bg": (0.82, 0.84, 0.88, 1),
         "btn_down_bg": (0.12, 0.4, 0.82, 1),
@@ -53,8 +54,10 @@ THEMES = {
         "op_text": (0.85, 0.88, 0.95, 1),
         "num_user": (0.95, 0.95, 0.95, 1),
         "num_sol": (0.40, 0.75, 1.0, 1),
+        "num_note": (0.60, 0.66, 0.75, 1),
         "error_bg": (1, 0.2, 0.2, 0.35),
         "error_text": (1.0, 0.35, 0.35, 1),
+        "warn_bg": (1, 0.75, 0.2, 0.30),
         "selected": (1.0, 0.8, 0.2, 1),
         "btn_bg": (0.22, 0.25, 0.32, 1),
         "btn_down_bg": (0.15, 0.45, 0.85, 1),
@@ -63,6 +66,11 @@ THEMES = {
         "btn_down_text": (1, 1, 1, 1),
     },
 }
+
+
+def fmt_time(sec):
+    sec = int(max(0, sec))
+    return f'{sec // 60:02d}:{sec % 60:02d}'
 
 
 # ==================== АВТОПОДБОР ШРИФТА И КНОПКИ ====================
@@ -90,10 +98,13 @@ class FitButton(Button):
         kwargs.setdefault("background_disabled_normal", "")
         kwargs.setdefault("background_disabled_down", "")
         super().__init__(**kwargs)
-        self.bind(size=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  text=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  state=lambda *a: self.apply_theme(self._theme),
-                  disabled=lambda *a: self.apply_theme(self._theme))
+        self.apply_theme(self._theme)
+        self.bind(
+            size=lambda *a: _fit_button_font(self, max_fs, min_fs),
+            text=lambda *a: _fit_button_font(self, max_fs, min_fs),
+            state=lambda *a: self.apply_theme(self._theme),
+            disabled=lambda *a: self.apply_theme(self._theme),
+        )
         Clock.schedule_once(lambda dt: _fit_button_font(self, max_fs, min_fs), 0)
 
     def apply_theme(self, theme):
@@ -101,6 +112,9 @@ class FitButton(Button):
         if self.disabled:
             self.background_color = theme["btn_disabled_bg"]
             self.color = theme["btn_text"]
+        elif getattr(self, "state", "normal") == "down":
+            self.background_color = theme["btn_down_bg"]
+            self.color = theme["btn_down_text"]
         else:
             self.background_color = theme["btn_bg"]
             self.color = theme["btn_text"]
@@ -121,10 +135,13 @@ class FitToggleButton(ToggleButton):
         kwargs.setdefault("background_disabled_normal", "")
         kwargs.setdefault("background_disabled_down", "")
         super().__init__(**kwargs)
-        self.bind(size=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  text=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  state=lambda *a: self.apply_theme(self._theme),
-                  disabled=lambda *a: self.apply_theme(self._theme))
+        self.apply_theme(self._theme)
+        self.bind(
+            size=lambda *a: _fit_button_font(self, max_fs, min_fs),
+            text=lambda *a: _fit_button_font(self, max_fs, min_fs),
+            state=lambda *a: self.apply_theme(self._theme),
+            disabled=lambda *a: self.apply_theme(self._theme),
+        )
         Clock.schedule_once(lambda dt: _fit_button_font(self, max_fs, min_fs), 0)
 
     def apply_theme(self, theme):
@@ -264,6 +281,8 @@ def merge_singles(n, cages, sol, max_cage_size):
 
 
 def choose_op(cells, sol, allowed_ops, rng):
+    """Возвращает (op, target) или None, если для этой клетки нет
+    разрешённой операции (например, только деление и числа не делятся)."""
     vals = [sol[r][c] for r, c in cells]
     if len(vals) == 1:
         return "=", vals[0]
@@ -280,7 +299,7 @@ def choose_op(cells, sol, allowed_ops, rng):
             if "/" in allowed_ops and max(a, b) % min(a, b) == 0:
                 options.append(("/", max(a, b) // min(a, b)))
         if not options:
-            options = [("+", a + b)]
+            return None
         return rng.choice(options)
     options = []
     if "+" in allowed_ops:
@@ -291,7 +310,7 @@ def choose_op(cells, sol, allowed_ops, rng):
             p *= v
         options.append(("*", p))
     if not options:
-        options = [("+", sum(vals))]
+        return None
     return rng.choice(options)
 
 
@@ -503,9 +522,16 @@ def generate_puzzle(n, max_cage_size, allowed_ops, difficulty,
                 continue
 
             puzzle = []
+            bad_cage = False
             for cage in cages:
-                op, target = choose_op(cage, sol, allowed_ops, rng)
+                res = choose_op(cage, sol, allowed_ops, rng)
+                if res is None:
+                    bad_cage = True
+                    break
+                op, target = res
                 puzzle.append({"cells": list(cage), "op": op, "target": target})
+            if bad_cage:
+                continue
 
             try:
                 cnt, nodes = count_solutions(puzzle, n, limit=2, node_budget=1500)
@@ -658,6 +684,46 @@ def cage_op_ok(op, target, vals):
     return False
 
 
+def cage_op_possible(op, target, vals, n=9):
+    """True, если клетку ещё реально добить до target (частичное заполнение)."""
+    filled = [v for v in vals if v != 0]
+    if not filled:
+        return True
+    if op == '=':
+        return len(filled) == 1 and filled[0] == target
+    if op == '+':
+        s = sum(filled)
+        rem = len(vals) - len(filled)
+        return s + rem * 1 <= target <= s + rem * n
+    if op == '*':
+        p = 1
+        for v in filled:
+            p *= v
+        rem = len(vals) - len(filled)
+        if rem == 0:
+            return p == target
+        if target % p != 0:
+            return False
+        q = target // p
+        if rem == 1:
+            return 1 <= q <= n
+        return 1 <= q <= n ** rem
+    if op == '-':
+        if len(filled) == 1:
+            v = filled[0]
+            return (1 <= v - target <= n) or (1 <= v + target <= n)
+        return True
+    if op == '/':
+        if len(filled) == 1:
+            v = filled[0]
+            t = target
+            if t == 0:
+                return False
+            return (v % t == 0 and 1 <= v // t <= n) or (1 <= v * t <= n)
+        return True
+    return True
+
+
 def compute_errors(n, puzzle, user_grid, solution):
     errors = set()
     for r in range(n):
@@ -682,6 +748,7 @@ def compute_errors(n, puzzle, user_grid, solution):
                     if user_grid[r][c] == v:
                         errors.add((r, c))
 
+    warn = set()
     for cg in puzzle:
         cells = cg['cells']
         vals = [user_grid[r][c] for r, c in cells]
@@ -698,12 +765,17 @@ def compute_errors(n, puzzle, user_grid, solution):
             if not cage_op_ok(cg['op'], cg['target'], vals):
                 for r, c in cells:
                     errors.add((r, c))
+        elif not cage_op_possible(cg['op'], cg['target'], vals, n):
+            for r, c in cells:
+                if user_grid[r][c] != 0 and (r, c) not in errors:
+                    warn.add((r, c))
 
     all_filled = all(user_grid[r][c] != 0 for r in range(n) for c in range(n))
     solved = all_filled and user_grid == solution
     if solved:
         errors.clear()
-    return errors, all_filled, solved
+        warn.clear()
+    return errors, warn, all_filled, solved
 
 
 # ==================== ВИДЖЕТ ПОЛЯ ====================
@@ -717,8 +789,14 @@ class KenKenWidget(RelativeLayout):
         self.show_solution = False
         self.selected = None
         self.error_cells = set()
+        self.warn_cells = set()
         self.solved = False
         self.user_grid = []
+        self.notes = []
+        self.flash_cells = set()
+        self._flash_frames = []
+        self._flash_idx = 0
+        self._flash_ev = None
         self._text_cache = {}
         self.theme = THEMES["light"]
         self.bind(size=self._on_size, pos=self._on_size)
@@ -735,11 +813,46 @@ class KenKenWidget(RelativeLayout):
         self.solution = solution
         self.n = n
         self.user_grid = [[0] * n for _ in range(n)]
+        self.notes = [[set() for _ in range(n)] for _ in range(n)]
         self.selected = None
         self.error_cells = set()
+        self.warn_cells = set()
         self.solved = False
         self._text_cache = {}
+        self.stop_flash()
         self.redraw()
+
+    def stop_flash(self):
+        if self._flash_ev:
+            Clock.unschedule(self._flash_ev)
+        self._flash_ev = None
+        self._flash_frames = []
+        self._flash_idx = 0
+        self.flash_cells = set()
+
+    def celebrate(self):
+        n = self.n
+        if not self.puzzle:
+            return
+        self._flash_frames = []
+        for k in list(range(0, 2 * n - 1)) + list(range(2 * n - 2, -1, -1)):
+            cells = {(r, c) for r in range(n) for c in range(n) if r + c == k}
+            self._flash_frames.append(cells)
+        self._flash_idx = 0
+        if self._flash_ev:
+            Clock.unschedule(self._flash_ev)
+        self._flash_ev = Clock.schedule_interval(self._flash_step, 0.06)
+
+    def _flash_step(self, dt):
+        if self._flash_idx >= len(self._flash_frames):
+            self.flash_cells = set()
+            self._flash_ev = None
+            self.redraw()
+            return False
+        self.flash_cells = self._flash_frames[self._flash_idx]
+        self._flash_idx += 1
+        self.redraw()
+        return True
 
     def _get_texture(self, text, font_size):
         key = (str(text), int(font_size))
@@ -824,6 +937,29 @@ class KenKenWidget(RelativeLayout):
             owner = build_owner(self.puzzle, n)
             labels = build_labels(self.puzzle)
 
+            # Вспышка победы, сомнения и ошибки — под линиями сетки
+            if self.flash_cells and not self.show_solution:
+                sel = theme["selected"]
+                Color(sel[0], sel[1], sel[2], 0.45)
+                for (r, c) in self.flash_cells:
+                    x1 = x0 + c * cell
+                    y1 = y0 + (n - 1 - r) * cell
+                    Rectangle(pos=(x1, y1), size=(cell, cell))
+
+            if not self.show_solution and self.warn_cells:
+                Color(*theme["warn_bg"])
+                for (r, c) in self.warn_cells:
+                    x1 = x0 + c * cell
+                    y1 = y0 + (n - 1 - r) * cell
+                    Rectangle(pos=(x1, y1), size=(cell, cell))
+
+            if not self.show_solution and self.error_cells:
+                Color(*theme["error_bg"])
+                for (r, c) in self.error_cells:
+                    x1 = x0 + c * cell
+                    y1 = y0 + (n - 1 - r) * cell
+                    Rectangle(pos=(x1, y1), size=(cell, cell))
+
             Color(*theme["grid_thin"])
             for i in range(n + 1):
                 x = x0 + i * cell
@@ -849,13 +985,6 @@ class KenKenWidget(RelativeLayout):
                     if r == 0 or owner[r - 1][c] != cid:
                         Line(points=[x1, y2, x2, y2], width=w_thick)
 
-            if not self.show_solution and self.error_cells:
-                Color(*theme["error_bg"])
-                for (r, c) in self.error_cells:
-                    x1 = x0 + c * cell
-                    y1 = y0 + (n - 1 - r) * cell
-                    Rectangle(pos=(x1, y1), size=(cell, cell))
-
             fs_op = max(dp(7), cell * 0.18)
             for (r, c), label in labels.items():
                 x1 = x0 + c * cell
@@ -863,8 +992,8 @@ class KenKenWidget(RelativeLayout):
                 self._draw_text(label, x1 + dp(2), y2 - dp(1), fs_op,
                                 theme["op_text"], 'tl')
 
-            fs_num = max(dp(13), cell * 0.45)
             if self.show_solution and self.solution:
+                fs_num = max(dp(13), cell * 0.45)
                 for r in range(n):
                     for c in range(n):
                         x1 = x0 + c * cell
@@ -873,14 +1002,27 @@ class KenKenWidget(RelativeLayout):
                                         x1 + cell / 2, y1 + cell / 2,
                                         fs_num, theme["num_sol"], 'center')
             elif self.user_grid:
+                fs_num = max(dp(13), cell * 0.45)
+                fs_note = max(dp(7), cell * 0.22)
+                note_col = theme["num_note"]
                 for r in range(n):
                     for c in range(n):
                         d = self.user_grid[r][c]
-                        if d == 0:
-                            continue
-                        color = theme["error_text"] if (r, c) in self.error_cells else theme["num_user"]
                         x1 = x0 + c * cell
                         y1 = y0 + (n - 1 - r) * cell
+                        if d == 0:
+                            notes = self.notes[r] if r < len(self.notes) else []
+                            nset = notes[c] if c < len(notes) else set()
+                            if nset:
+                                for idx, dd in enumerate(sorted(nset)):
+                                    col_i = idx % 3
+                                    row_i = idx // 3
+                                    nx = x1 + cell * (0.18 + col_i * 0.32)
+                                    ny = y1 + cell * (0.82 - row_i * 0.30)
+                                    self._draw_text(str(dd), nx, ny, fs_note,
+                                                    note_col, 'center')
+                            continue
+                        color = theme["error_text"] if (r, c) in self.error_cells else theme["num_user"]
                         self._draw_text(str(d), x1 + cell / 2, y1 + cell / 2,
                                         fs_num, color, 'center')
 
@@ -895,12 +1037,33 @@ class KenKenWidget(RelativeLayout):
 # ==================== ПРИЛОЖЕНИЕ ====================
 
 class KenKenApp(App):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.theme_mode = 'light'
+        self.stats = {}
+        try:
+            path = self._state_path()
+            if os.path.exists(path):
+                with open(path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                if data.get('theme') in ('light', 'dark'):
+                    self.theme_mode = data['theme']
+                if isinstance(data.get('stats'), dict):
+                    self.stats = {str(k): int(v) for k, v in data['stats'].items()}
+        except Exception:
+            pass
+
     def build(self):
         self.title = 'KenKen'
-        self.theme_mode = 'light'
         self.theme = THEMES[self.theme_mode]
         self._loading = False
         self.ui_scale = 1.0
+        self.history = []
+        self.play_seconds = 0.0
+        self._counted = False
+        self.notes_mode = False
+        self._resize_ev = None
+        self._timer_ev = None
 
         Window.clearcolor = self.theme['window_bg']
 
@@ -952,12 +1115,15 @@ class KenKenApp(App):
                                      spacing=dp(2), padding=dp(1))
         root.add_widget(self.digit_grid)
 
-        # --- Кнопки действий ---
-        self.btn_row = BoxLayout(size_hint_y=None, spacing=dp(3), padding=dp(1))
+        # --- Кнопки действий (два ряда по три) ---
+        self.btn_row = GridLayout(cols=3, rows=2, size_hint_y=None,
+                                  height=dp(88), spacing=dp(3), padding=dp(1))
         self.btn_check = FitButton(text='Проверить', max_fs=13)
         self.btn_check.bind(on_release=self.on_check)
         self.btn_clear = FitButton(text='Очистить', max_fs=13)
         self.btn_clear.bind(on_release=self.on_clear)
+        self.btn_undo = FitButton(text='Отменить', max_fs=13, disabled=True)
+        self.btn_undo.bind(on_release=self.on_undo)
         self.tb_hints = FitToggleButton(text='Подсказки: ВКЛ', state='down', max_fs=12)
         self.tb_hints.bind(state=self.on_toggle_hints)
         self.tb_solution = FitToggleButton(text='Решение', state='normal', max_fs=13)
@@ -965,7 +1131,8 @@ class KenKenApp(App):
         self.btn_html = FitButton(text='HTML', max_fs=13, disabled=True)
         self.btn_html.bind(on_release=self.on_save_html)
 
-        for w in (self.btn_check, self.btn_clear, self.tb_hints, self.tb_solution, self.btn_html):
+        for w in (self.btn_check, self.btn_clear, self.btn_undo,
+                  self.tb_hints, self.tb_solution, self.btn_html):
             self.btn_row.add_widget(w)
         root.add_widget(self.btn_row)
 
@@ -977,8 +1144,8 @@ class KenKenApp(App):
 
         self.all_buttons = [
             self.btn_theme, self.tb_add, self.tb_sub, self.tb_mul, self.tb_div,
-            self.btn_gen, self.btn_check, self.btn_clear, self.tb_hints,
-            self.tb_solution, self.btn_html
+            self.btn_gen, self.btn_check, self.btn_clear, self.btn_undo,
+            self.tb_hints, self.tb_solution, self.btn_html
         ]
 
         self.rebuild_digits(9)
@@ -989,7 +1156,8 @@ class KenKenApp(App):
         return root
 
     def on_window_resize(self, *args):
-        Clock.unschedule(self._resize_ev)
+        if self._resize_ev:
+            Clock.unschedule(self._resize_ev)
         self._resize_ev = Clock.schedule_once(lambda dt: self.apply_responsive(), 0.1)
 
     def _calc_scale(self):
@@ -1014,7 +1182,7 @@ class KenKenApp(App):
 
         self.row1.height = dp(38 * s)
         self.row2.height = dp(42 * s)
-        self.btn_row.height = dp(44 * s)
+        self.btn_row.height = dp(90 * s)
         self.status.height = dp(24 * s)
 
         self.lbl_grid.width = dp(36 * s)
@@ -1041,12 +1209,11 @@ class KenKenApp(App):
         for btn in self.all_buttons:
             btn.update_scale(s)
 
-        self.rebuild_digits(self.widget.n if self.widget.n else int(self.sp_grid.text))
-
-        for d_btn in self.digit_grid.children:
-            if hasattr(d_btn, 'update_scale'):
-                d_btn.update_scale(s)
-
+        try:
+            n_cur = int(self.sp_grid.text)
+        except Exception:
+            n_cur = 9
+        self.rebuild_digits(n_cur)
         self.widget.redraw()
 
     def apply_theme(self):
@@ -1075,18 +1242,20 @@ class KenKenApp(App):
         self.save_state()
 
     def on_start(self):
-        try:
-            from android.permissions import request_permissions, Permission
-            request_permissions([Permission.WRITE_EXTERNAL_STORAGE])
-        except Exception:
-            pass
         self.load_state()
 
     def on_pause(self):
+        self._stop_timer()
         self.save_state()
         return True
 
+    def on_resume(self):
+        if (self.widget.puzzle and not self.widget.solved
+                and not self.widget.show_solution):
+            self._start_timer()
+
     def on_stop(self):
+        self._stop_timer()
         self.save_state()
 
     # ---------- Сохранение/загрузка ----------
@@ -1107,7 +1276,7 @@ class KenKenApp(App):
             return
         try:
             data = {
-                'version': 1,
+                'version': 2,
                 'theme': self.theme_mode,
                 'n': int(self.sp_grid.text),
                 'max_cage': int(self.sp_cage.text),
@@ -1115,12 +1284,17 @@ class KenKenApp(App):
                 'ops': sorted(list(self.get_ops())),
                 'hints_on': self.tb_hints.state == 'down',
                 'show_solution': bool(self.widget.show_solution),
+                'notes_mode': bool(getattr(self, 'notes_mode', False)),
+                'play_seconds': float(getattr(self, 'play_seconds', 0.0)),
+                'stats': dict(getattr(self, 'stats', {})),
                 'puzzle': None,
                 'solution': None,
                 'user_grid': None,
+                'notes': None,
                 'selected': list(self.widget.selected) if self.widget.selected else None,
             }
             if self.widget.puzzle:
+                n = self.widget.n
                 data['puzzle'] = [
                     {
                         'cells': [[r, c] for r, c in cg['cells']],
@@ -1131,6 +1305,10 @@ class KenKenApp(App):
                 ]
                 data['solution'] = self.widget.solution
                 data['user_grid'] = self.widget.user_grid
+                data['notes'] = [
+                    [sorted(self.widget.notes[r][c]) for c in range(n)]
+                    for r in range(n)
+                ]
 
             path = self._state_path()
             tmp = path + '.tmp'
@@ -1157,11 +1335,22 @@ class KenKenApp(App):
                 self.apply_theme()
 
             n = int(data.get('n', 9))
+            if not (4 <= n <= 9):
+                n = 9
             max_cage = int(data.get('max_cage', 3))
             diff = data.get('difficulty', 'medium')
+            if diff not in DIFFICULTY:
+                diff = 'medium'
             self.sp_grid.text = str(n)
-            self.sp_cage.text = str(max_cage)
+            self.sp_cage.text = str(max(2, min(6, max_cage)))
             self.sp_diff.text = diff
+            self._update_cage_values(n)
+
+            if isinstance(data.get('stats'), dict):
+                self.stats = {str(k): int(v) for k, v in data['stats'].items()}
+
+            self.play_seconds = float(data.get('play_seconds', 0.0) or 0.0)
+            self.notes_mode = bool(data.get('notes_mode', False))
 
             ops = set(data.get('ops', ['+', '-', '*', '/']))
             self.tb_add.state = 'down' if '+' in ops else 'normal'
@@ -1178,7 +1367,11 @@ class KenKenApp(App):
                 puzzle = []
                 for cg in puz_raw:
                     cells = [(int(r), int(c)) for r, c in cg['cells']]
-                    puzzle.append({'cells': cells, 'op': cg['op'], 'target': int(cg['target'])})
+                    puzzle.append({
+                        'cells': cells,
+                        'op': cg['op'],
+                        'target': int(cg['target'])
+                    })
 
                 solution = [[int(v) for v in row] for row in data.get('solution', [])]
                 user_grid = [[int(v) for v in row] for row in data.get('user_grid', [])]
@@ -1188,6 +1381,26 @@ class KenKenApp(App):
                     self.widget.user_grid = user_grid
                 else:
                     self.widget.user_grid = [[0] * n for _ in range(n)]
+
+                parsed_notes = [[set() for _ in range(n)] for _ in range(n)]
+                notes_raw = data.get('notes')
+                if isinstance(notes_raw, list) and len(notes_raw) == n:
+                    for r in range(n):
+                        row = notes_raw[r]
+                        if isinstance(row, list) and len(row) == n:
+                            for c in range(n):
+                                vals = row[c]
+                                if isinstance(vals, list):
+                                    s = set()
+                                    for x in vals:
+                                        try:
+                                            iv = int(x)
+                                            if 1 <= iv <= n:
+                                                s.add(iv)
+                                        except Exception:
+                                            pass
+                                    parsed_notes[r][c] = s
+                self.widget.notes = parsed_notes
 
                 sel = data.get('selected')
                 if sel and len(sel) == 2:
@@ -1202,16 +1415,37 @@ class KenKenApp(App):
                 self.btn_html.disabled = False
                 self.btn_check.disabled = False
                 self.btn_clear.disabled = False
+                self.btn_undo.disabled = True
                 self.tb_solution.disabled = False
                 self.tb_hints.disabled = False
+
+                self._counted = True
+        except Exception:
+            pass
         finally:
             self._loading = False
 
         self.apply_responsive()
         self.apply_theme()
-        self.update_errors()
-        if self.widget.puzzle and not self.widget.show_solution:
-            self.status.text = 'Прогресс восстановлен'
+        self._counted = bool(self.widget.solved)
+
+        if self.widget.puzzle:
+            errors, warn, all_filled, solved = compute_errors(
+                self.widget.n, self.widget.puzzle,
+                self.widget.user_grid, self.widget.solution
+            )
+            hints_on = (self.tb_hints.state == 'down')
+            self.widget.error_cells = errors if hints_on else set()
+            self.widget.warn_cells = warn if hints_on else set()
+            self.widget.solved = solved
+            self.widget.redraw()
+            if solved:
+                self.status.text = f'Решено! Время {fmt_time(self.play_seconds)}'
+            elif show_sol:
+                self.status.text = 'Показано решение'
+            else:
+                self.status.text = 'Прогресс восстановлен'
+                self._start_timer()
 
     # ---------- Интерфейс ----------
 
@@ -1227,6 +1461,16 @@ class KenKenApp(App):
             ops.add('/')
         return ops
 
+    def _update_cage_values(self, n):
+        mx = max(2, min(6, n))
+        self.sp_cage.values = tuple(str(v) for v in range(2, mx + 1))
+        try:
+            cur = int(self.sp_cage.text)
+        except Exception:
+            cur = 3
+        if cur > mx:
+            self.sp_cage.text = str(mx)
+
     def on_grid_spinner_change(self, instance, value):
         if getattr(self, '_loading', False):
             return
@@ -1235,28 +1479,85 @@ class KenKenApp(App):
         except Exception:
             return
         if 4 <= n <= 9:
+            self._update_cage_values(n)
             self.rebuild_digits(n)
-            for d_btn in self.digit_grid.children:
-                if hasattr(d_btn, 'update_scale'):
-                    d_btn.update_scale(self.ui_scale)
-                if hasattr(d_btn, 'apply_theme'):
-                    d_btn.apply_theme(self.theme)
 
     def rebuild_digits(self, n):
         self.digit_grid.clear_widgets()
         for d in range(1, n + 1):
             btn = FitButton(text=str(d), max_fs=18, min_fs=10)
-            btn.ui_scale = self.ui_scale
-            btn.apply_theme(self.theme)
             btn.bind(on_release=lambda inst, digit=d: self.on_digit(digit))
             self.digit_grid.add_widget(btn)
+        notes_btn = FitToggleButton(
+            text='Заметки', max_fs=12, min_fs=9,
+            state='down' if getattr(self, 'notes_mode', False) else 'normal')
+        notes_btn.bind(on_release=self.on_toggle_notes)
+        self.digit_grid.add_widget(notes_btn)
         erase = FitButton(text='Стереть', max_fs=13, min_fs=9)
-        erase.ui_scale = self.ui_scale
-        erase.apply_theme(self.theme)
         erase.bind(on_release=lambda inst: self.on_erase())
         self.digit_grid.add_widget(erase)
-        rows = (n + 1 + 4) // 5
-        self.digit_grid.height = rows * dp(40 * self.ui_scale) + dp(4 * self.ui_scale)
+        rows = (n + 2 + 4) // 5
+        s = getattr(self, 'ui_scale', 1.0)
+        self.digit_grid.height = rows * dp(40 * s) + dp(4 * s)
+        theme = getattr(self, 'theme', THEMES['light'])
+        for d_btn in self.digit_grid.children:
+            if hasattr(d_btn, 'apply_theme'):
+                d_btn.apply_theme(theme)
+            if hasattr(d_btn, 'update_scale'):
+                d_btn.update_scale(s)
+
+    def on_toggle_notes(self, instance):
+        self.notes_mode = (instance.state == 'down')
+        self.save_state()
+
+    # ---------- История и отмена ----------
+
+    def _trim_history(self):
+        if len(self.history) > 500:
+            self.history.pop(0)
+
+    def _push_history(self, r, c):
+        self.history.append((
+            'cell', r, c,
+            self.widget.user_grid[r][c],
+            set(self.widget.notes[r][c])
+        ))
+        self._trim_history()
+        self.btn_undo.disabled = False
+
+    def _push_clear_history(self):
+        self.history.append((
+            'clear',
+            [list(row) for row in self.widget.user_grid],
+            [[set(ns) for ns in row] for row in self.widget.notes],
+            self.widget.selected
+        ))
+        self._trim_history()
+        self.btn_undo.disabled = False
+
+    def on_undo(self, *args):
+        if self.btn_gen.disabled or not self.widget.puzzle:
+            return
+        if self.widget.show_solution:
+            return
+        if not self.history:
+            self.btn_undo.disabled = True
+            return
+        entry = self.history.pop()
+        if entry[0] == 'cell':
+            _, r, c, val, notes = entry
+            self.widget.user_grid[r][c] = val
+            self.widget.notes[r][c] = set(notes)
+        else:
+            _, grid, notes, sel = entry
+            self.widget.user_grid = [list(row) for row in grid]
+            self.widget.notes = [[set(ns) for ns in row] for row in notes]
+            self.widget.selected = sel
+        if not self.history:
+            self.btn_undo.disabled = True
+        self.update_errors()
+
+    # ---------- Ввод ----------
 
     def on_digit(self, d):
         if self.btn_gen.disabled:
@@ -1270,12 +1571,26 @@ class KenKenApp(App):
             self.status.text = 'Выберите клетку'
             return
         r, c = self.widget.selected
+        if self.notes_mode:
+            if self.widget.user_grid[r][c] != 0:
+                return
+            notes = self.widget.notes[r][c]
+            self._push_history(r, c)
+            if d in notes:
+                notes.discard(d)
+            else:
+                notes.add(d)
+            self.widget.redraw()
+            self.save_state()
+            return
         if self.widget.user_grid[r][c] == d:
+            self._push_history(r, c)
             self.widget.user_grid[r][c] = 0
         else:
+            self._push_history(r, c)
             self.widget.user_grid[r][c] = d
+            self.widget.notes[r][c].clear()
         self.update_errors()
-        self.save_state()
 
     def on_erase(self):
         if self.btn_gen.disabled:
@@ -1285,82 +1600,169 @@ class KenKenApp(App):
         if self.widget.selected is None:
             return
         r, c = self.widget.selected
-        self.widget.user_grid[r][c] = 0
+        if self.widget.user_grid[r][c] == 0 and not self.widget.notes[r][c]:
+            return
+        self._push_history(r, c)
+        if self.notes_mode:
+            self.widget.notes[r][c].clear()
+        else:
+            self.widget.user_grid[r][c] = 0
+            self.widget.notes[r][c].clear()
         self.update_errors()
-        self.save_state()
+
+    # ---------- Таймер и статус ----------
+
+    def _start_timer(self):
+        if self._timer_ev:
+            return
+        self._timer_ev = Clock.schedule_interval(self._tick_status, 1.0)
+
+    def _stop_timer(self):
+        if self._timer_ev:
+            Clock.unschedule(self._timer_ev)
+            self._timer_ev = None
+
+    def _tick_status(self, dt):
+        if self.btn_gen.disabled:
+            return True
+        if not self.widget.puzzle or not self.widget.user_grid:
+            self._stop_timer()
+            return False
+        if self.widget.solved or self.widget.show_solution:
+            self._stop_timer()
+            return False
+        self.play_seconds += dt
+        self._refresh_status()
+        return True
+
+    def _refresh_status(self, all_filled=None, prefix=''):
+        if not self.widget.puzzle or not self.widget.user_grid:
+            return
+        if all_filled is None:
+            all_filled = all(v != 0 for row in self.widget.user_grid for v in row)
+        filled = sum(1 for row in self.widget.user_grid for v in row if v != 0)
+        total = self.widget.n * self.widget.n
+        if all_filled:
+            txt = f'{prefix}Заполнено всё · Время {fmt_time(self.play_seconds)}'
+        else:
+            txt = f'{prefix}Заполнено {filled}/{total} · Время {fmt_time(self.play_seconds)}'
+        if self.widget.warn_cells:
+            txt += ' · есть сомнения'
+        self.status.text = txt
+
+    def _on_solved(self):
+        self._stop_timer()
+        self.widget.celebrate()
+        if not self._counted:
+            self._counted = True
+            diff = self.sp_diff.text
+            self.stats[diff] = int(self.stats.get(diff, 0)) + 1
+            self.save_state()
+        total_all = sum(int(v) for v in self.stats.values())
+        self.status.text = (
+            f'Решено! Время {fmt_time(self.play_seconds)}'
+            f' · Всего решено: {total_all}'
+        )
+
+    # ---------- Проверка ----------
 
     def update_errors(self):
         if not self.widget.puzzle or self.widget.show_solution:
             return
-        errors, all_filled, solved = compute_errors(
+        errors, warn, all_filled, solved = compute_errors(
             self.widget.n, self.widget.puzzle,
             self.widget.user_grid, self.widget.solution
         )
         hints_on = (self.tb_hints.state == 'down')
         self.widget.error_cells = errors if hints_on else set()
+        self.widget.warn_cells = warn if hints_on else set()
+        was_solved = self.widget.solved
         self.widget.solved = solved
 
+        if getattr(self, '_loading', False):
+            self.widget.redraw()
+            return
+
+        if solved and not was_solved:
+            self._on_solved()
+            self.widget.redraw()
+            self.save_state()
+            return
         if solved:
-            self.status.text = 'Решено!'
+            self.status.text = f'Решено! Время {fmt_time(self.play_seconds)}'
         elif all_filled:
             if hints_on and errors:
-                self.status.text = 'Есть ошибки'
+                self.status.text = 'Есть ошибки · ' + f'Время {fmt_time(self.play_seconds)}'
             else:
-                self.status.text = 'Нажмите Проверить'
+                self._refresh_status(True)
         else:
-            filled = sum(1 for row in self.widget.user_grid for v in row if v != 0)
-            total = self.widget.n * self.widget.n
-            self.status.text = f'Заполнено {filled}/{total}'
+            self._refresh_status(False)
         self.widget.redraw()
+        self.save_state()
 
     def on_check(self, *args):
         if self.btn_gen.disabled or not self.widget.puzzle:
             return
-        errors, all_filled, solved = compute_errors(
+        errors, warn, all_filled, solved = compute_errors(
             self.widget.n, self.widget.puzzle,
             self.widget.user_grid, self.widget.solution
         )
+        was_solved = self.widget.solved
         self.widget.error_cells = errors
+        self.widget.warn_cells = warn
         self.widget.solved = solved
-        if solved:
-            self.status.text = 'Решено!'
+        if solved and not was_solved:
+            self._on_solved()
+        elif solved:
+            self.status.text = f'Решено! Время {fmt_time(self.play_seconds)}'
         elif not all_filled:
             self.status.text = 'Заполните все клетки'
         else:
-            self.status.text = f'Есть ошибки: {len(errors)} клеток'
+            extra = f' · сомнительных: {len(warn)}' if warn else ''
+            self.status.text = f'Есть ошибки: {len(errors)} клеток{extra}'
         self.widget.redraw()
-        self.save_state()
 
     def on_clear(self, *args):
         if self.btn_gen.disabled or not self.widget.puzzle:
             return
+        self._push_clear_history()
         n = self.widget.n
         self.widget.user_grid = [[0] * n for _ in range(n)]
+        for row in self.widget.notes:
+            for s in row:
+                s.clear()
         self.widget.error_cells = set()
+        self.widget.warn_cells = set()
         self.widget.selected = None
         self.widget.solved = False
         self.widget.show_solution = False
         self.tb_solution.state = 'normal'
+        self.play_seconds = 0.0
+        self._counted = False
         self.status.text = 'Очищено'
         self.widget.redraw()
         self.save_state()
+        if not self.widget.solved:
+            self._start_timer()
 
     def on_toggle_solution(self, instance, value):
-        if getattr(self, '_loading', False) or self.btn_gen.disabled:
+        if self.btn_gen.disabled:
             return
         self.widget.show_solution = (value == 'down')
         if self.widget.show_solution:
+            self._stop_timer()
             self.widget.selected = None
             self.widget.error_cells = set()
+            self.widget.warn_cells = set()
             self.status.text = 'Показано решение'
             self.widget.redraw()
         else:
             self.update_errors()
+            if self.widget.puzzle and not self.widget.solved:
+                self._start_timer()
         self.save_state()
 
     def on_toggle_hints(self, instance, value):
-        if getattr(self, '_loading', False):
-            return
         if value == 'down':
             self.tb_hints.text = 'Подсказки: ВКЛ'
         else:
@@ -1371,12 +1773,12 @@ class KenKenApp(App):
             self.update_errors()
         else:
             self.widget.error_cells = set()
-            if self.widget.user_grid and not self.widget.show_solution:
-                filled = sum(1 for row in self.widget.user_grid for v in row if v != 0)
-                total = self.widget.n * self.widget.n
-                self.status.text = f'Подсказки выкл. Заполнено {filled}/{total}'
+            self.widget.warn_cells = set()
+            self._refresh_status()
             self.widget.redraw()
-        self.save_state()
+            self.save_state()
+
+    # ---------- Генерация ----------
 
     def on_generate(self, *args):
         if self.btn_gen.disabled:
@@ -1394,6 +1796,7 @@ class KenKenApp(App):
         self.btn_html.disabled = True
         self.btn_check.disabled = True
         self.btn_clear.disabled = True
+        self.btn_undo.disabled = True
         self.tb_solution.disabled = True
         self.tb_hints.disabled = True
         self.status.text = 'Генерация...'
@@ -1422,17 +1825,17 @@ class KenKenApp(App):
         self.widget.show_solution = False
         self.tb_solution.state = 'normal'
         self.rebuild_digits(n)
-        for d_btn in self.digit_grid.children:
-            if hasattr(d_btn, 'update_scale'):
-                d_btn.update_scale(self.ui_scale)
-            if hasattr(d_btn, 'apply_theme'):
-                d_btn.apply_theme(self.theme)
+        self.history = []
+        self.play_seconds = 0.0
+        self._counted = False
         self.btn_gen.disabled = False
         self.btn_html.disabled = False
         self.btn_check.disabled = False
         self.btn_clear.disabled = False
+        self.btn_undo.disabled = True
         self.tb_solution.disabled = False
         self.tb_hints.disabled = False
+        self._start_timer()
         self.status.text = f'Готово. Узлов: {nodes}, клеток: {len(puzzle)}'
         self.save_state()
 
@@ -1442,9 +1845,15 @@ class KenKenApp(App):
         self.btn_clear.disabled = False
         self.tb_solution.disabled = False
         self.tb_hints.disabled = False
-        self.btn_html.disabled = True
+        self.btn_undo.disabled = not bool(self.history)
+        self.btn_html.disabled = not bool(self.widget.puzzle)
         self.status.text = f'Ошибка: {err}'
         self.show_popup('Ошибка генерации', str(err))
+        if (self.widget.puzzle and not self.widget.solved
+                and not self.widget.show_solution):
+            self._start_timer()
+
+    # ---------- HTML и обмен ----------
 
     def on_save_html(self, *args):
         if not self.widget.puzzle:
@@ -1463,13 +1872,17 @@ class KenKenApp(App):
             self.status.text = f'Сохранено: {path}'
 
             content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
-            lbl = Label(text=f'Файл сохранён:\n{path}', halign='center', valign='middle',
-                        font_size=dp(13), color=self.theme['text'])
+            btn_label = 'Поделиться' if platform == 'android' else 'Открыть'
+            lbl = Label(
+                text=f'Файл сохранён:\n{path}',
+                halign='center', valign='middle',
+                font_size=dp(13), color=self.theme['text']
+            )
             lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
             content.add_widget(lbl)
 
             btn_row = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(10))
-            btn_open = FitButton(text='Открыть', max_fs=14)
+            btn_open = FitButton(text=btn_label, max_fs=14)
             btn_ok = FitButton(text='OK', max_fs=14)
             btn_open.apply_theme(self.theme)
             btn_ok.apply_theme(self.theme)
@@ -1483,8 +1896,11 @@ class KenKenApp(App):
 
             def open_file(*a):
                 try:
-                    import webbrowser
-                    webbrowser.open('file://' + path)
+                    if platform == 'android':
+                        self._share_html(path)
+                    else:
+                        import webbrowser
+                        webbrowser.open('file://' + path)
                 except Exception as e:
                     self.show_popup('Ошибка', str(e))
 
@@ -1493,10 +1909,51 @@ class KenKenApp(App):
         except Exception as e:
             self.show_popup('Ошибка', str(e))
 
+    def _share_html(self, path):
+        try:
+            from jnius import autoclass
+            Intent = autoclass('android.content.Intent')
+            PythonActivity = autoclass('org.kivy.android.PythonActivity')
+            File = autoclass('java.io.File')
+            activity = PythonActivity.mActivity
+            share_file = File(path)
+            uri = None
+            try:
+                FileProvider = autoclass('androidx.core.content.FileProvider')
+                uri = FileProvider.getUriForFile(
+                    activity, activity.getPackageName() + '.provider', share_file)
+            except Exception:
+                uri = None
+            i = Intent()
+            if uri is not None:
+                i.setAction(Intent.ACTION_SEND)
+                i.setType('text/html')
+                i.putExtra(Intent.EXTRA_STREAM, uri)
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                activity.startActivity(Intent.createChooser(i, 'Отправить KenKen HTML'))
+            else:
+                try:
+                    Uri = autoclass('android.net.Uri')
+                    i.setAction(Intent.ACTION_VIEW)
+                    i.setDataAndType(Uri.parse('file://' + path), 'text/*')
+                    activity.startActivity(Intent.createChooser(i, 'Открыть KenKen HTML'))
+                except Exception:
+                    import webbrowser
+                    webbrowser.open('file://' + path)
+        except Exception:
+            try:
+                import webbrowser
+                webbrowser.open('file://' + path)
+            except Exception as e:
+                self.show_popup('Открыть не удалось', f'Файл сохранён:\n{path}\n\n{e}')
+
     def show_popup(self, title, message):
         content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
-        lbl = Label(text=str(message), halign='center', valign='middle',
-                    font_size=dp(13), color=self.theme['text'])
+        lbl = Label(
+            text=str(message),
+            halign='center', valign='middle',
+            font_size=dp(13), color=self.theme['text']
+        )
         lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
         content.add_widget(lbl)
         btn = FitButton(text='OK', size_hint_y=None, height=dp(42), max_fs=14)
