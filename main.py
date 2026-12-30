@@ -1,4 +1,5 @@
 import os
+import json
 import time
 import random
 import threading
@@ -19,45 +20,141 @@ from kivy.graphics import Color, Rectangle, Line
 from kivy.core.text import Label as CoreLabel
 from kivy.metrics import dp
 
-Window.clearcolor = (0.93, 0.95, 0.98, 1)
-TEXT_DARK = (0.15, 0.17, 0.22, 1)
-
 
 class SearchBudgetExceeded(Exception):
     pass
 
 
-# ==================== АВТОПОДБОР ШРИФТА ====================
+THEMES = {
+    "light": {
+        "window_bg": (0.93, 0.95, 0.98, 1),
+        "canvas_bg": (1, 1, 1, 1),
+        "text": (0.15, 0.17, 0.22, 1),
+        "grid_thin": (0.85, 0.85, 0.85, 1),
+        "grid_thick": (0.0, 0.0, 0.0, 1),
+        "op_text": (0.1, 0.1, 0.1, 1),
+        "num_user": (0.1, 0.1, 0.1, 1),
+        "num_sol": (0.07, 0.27, 0.53, 1),
+        "error_bg": (1, 0, 0, 0.22),
+        "error_text": (0.8, 0.1, 0.1, 1),
+        "selected": (1, 0.75, 0, 1),
+        "btn_bg": (0.82, 0.84, 0.88, 1),
+        "btn_down_bg": (0.12, 0.4, 0.82, 1),
+        "btn_disabled_bg": (0.88, 0.89, 0.92, 1),
+        "btn_text": (0.1, 0.1, 0.1, 1),
+        "btn_down_text": (1, 1, 1, 1),
+    },
+    "dark": {
+        "window_bg": (0.08, 0.09, 0.12, 1),
+        "canvas_bg": (0.13, 0.15, 0.19, 1),
+        "text": (0.90, 0.92, 0.96, 1),
+        "grid_thin": (0.25, 0.28, 0.34, 1),
+        "grid_thick": (0.75, 0.80, 0.88, 1),
+        "op_text": (0.85, 0.88, 0.95, 1),
+        "num_user": (0.95, 0.95, 0.95, 1),
+        "num_sol": (0.40, 0.75, 1.0, 1),
+        "error_bg": (1, 0.2, 0.2, 0.35),
+        "error_text": (1.0, 0.35, 0.35, 1),
+        "selected": (1.0, 0.8, 0.2, 1),
+        "btn_bg": (0.22, 0.25, 0.32, 1),
+        "btn_down_bg": (0.15, 0.45, 0.85, 1),
+        "btn_disabled_bg": (0.16, 0.18, 0.22, 1),
+        "btn_text": (0.9, 0.92, 0.96, 1),
+        "btn_down_text": (1, 1, 1, 1),
+    },
+}
+
+
+# ==================== АВТОПОДБОР ШРИФТА И КНОПКИ ====================
 
 def _fit_button_font(btn, max_fs=14, min_fs=7):
     if not btn.text or btn.width <= 0 or btn.height <= 0:
         return
-    w = max(1, btn.width - dp(6))
-    h = max(1, btn.height - dp(4))
+    scale = getattr(btn, 'ui_scale', 1.0)
+    w = max(1, btn.width - dp(6 * scale))
+    h = max(1, btn.height - dp(4 * scale))
     fs_w = w / (max(1, len(btn.text)) * 0.58)
     fs_h = h * 0.55
-    fs_px = min(dp(max_fs), fs_w, fs_h)
-    btn.font_size = max(dp(min_fs), fs_px)
+    fs_px = min(dp(max_fs * scale), fs_w, fs_h)
+    btn.font_size = max(dp(min_fs * scale), fs_px)
 
 
 class FitButton(Button):
     def __init__(self, max_fs=14, min_fs=7, **kwargs):
         self._max_fs = max_fs
         self._min_fs = min_fs
+        self.ui_scale = 1.0
+        self._theme = THEMES["light"]
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_disabled_normal", "")
+        kwargs.setdefault("background_disabled_down", "")
         super().__init__(**kwargs)
         self.bind(size=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  text=lambda *a: _fit_button_font(self, max_fs, min_fs))
+                  text=lambda *a: _fit_button_font(self, max_fs, min_fs),
+                  state=lambda *a: self.apply_theme(self._theme),
+                  disabled=lambda *a: self.apply_theme(self._theme))
         Clock.schedule_once(lambda dt: _fit_button_font(self, max_fs, min_fs), 0)
+
+    def apply_theme(self, theme):
+        self._theme = theme
+        if self.disabled:
+            self.background_color = theme["btn_disabled_bg"]
+            self.color = theme["btn_text"]
+        else:
+            self.background_color = theme["btn_bg"]
+            self.color = theme["btn_text"]
+
+    def update_scale(self, scale):
+        self.ui_scale = scale
+        _fit_button_font(self, self._max_fs, self._min_fs)
 
 
 class FitToggleButton(ToggleButton):
     def __init__(self, max_fs=14, min_fs=7, **kwargs):
         self._max_fs = max_fs
         self._min_fs = min_fs
+        self.ui_scale = 1.0
+        self._theme = THEMES["light"]
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_disabled_normal", "")
+        kwargs.setdefault("background_disabled_down", "")
         super().__init__(**kwargs)
         self.bind(size=lambda *a: _fit_button_font(self, max_fs, min_fs),
-                  text=lambda *a: _fit_button_font(self, max_fs, min_fs))
+                  text=lambda *a: _fit_button_font(self, max_fs, min_fs),
+                  state=lambda *a: self.apply_theme(self._theme),
+                  disabled=lambda *a: self.apply_theme(self._theme))
         Clock.schedule_once(lambda dt: _fit_button_font(self, max_fs, min_fs), 0)
+
+    def apply_theme(self, theme):
+        self._theme = theme
+        if self.disabled:
+            self.background_color = theme["btn_disabled_bg"]
+            self.color = theme["btn_text"]
+        elif self.state == "down":
+            self.background_color = theme["btn_down_bg"]
+            self.color = theme["btn_down_text"]
+        else:
+            self.background_color = theme["btn_bg"]
+            self.color = theme["btn_text"]
+
+    def update_scale(self, scale):
+        self.ui_scale = scale
+        _fit_button_font(self, self._max_fs, self._min_fs)
+
+
+def apply_spinner_theme(sp, theme):
+    sp.background_normal = ""
+    sp.background_down = ""
+    sp.background_disabled_normal = ""
+    sp.background_disabled_down = ""
+    if sp.disabled:
+        sp.background_color = theme["btn_disabled_bg"]
+        sp.color = theme["btn_text"]
+    else:
+        sp.background_color = theme["btn_bg"]
+        sp.color = theme["btn_text"]
 
 
 # ==================== ЛОГИКА ГЕНЕРАЦИИ ====================
@@ -623,9 +720,14 @@ class KenKenWidget(RelativeLayout):
         self.solved = False
         self.user_grid = []
         self._text_cache = {}
+        self.theme = THEMES["light"]
         self.bind(size=self._on_size, pos=self._on_size)
 
     def _on_size(self, *args):
+        self.redraw()
+
+    def apply_theme(self, theme):
+        self.theme = theme
         self.redraw()
 
     def set_data(self, puzzle, solution, n):
@@ -694,20 +796,24 @@ class KenKenWidget(RelativeLayout):
         r = n - 1 - int((ly - y0) / cell)
         if 0 <= r < n and 0 <= c < n:
             self.selected = (r, c)
+            app = App.get_running_app()
+            if app:
+                app.save_state()
             self.redraw()
             return True
         return super().on_touch_down(touch)
 
     def redraw(self):
+        theme = self.theme
         self.canvas.clear()
         with self.canvas:
-            Color(1, 1, 1, 1)
+            Color(*theme["canvas_bg"])
             Rectangle(pos=(0, 0), size=self.size)
 
             if not self.puzzle:
                 self._draw_text('Нажмите «Сгенерировать»',
                                 self.width / 2, self.height / 2,
-                                dp(16), (0.5, 0.5, 0.5, 1), 'center')
+                                dp(16), theme["text"], 'center')
                 return
 
             geom = self._cell_geometry()
@@ -718,14 +824,14 @@ class KenKenWidget(RelativeLayout):
             owner = build_owner(self.puzzle, n)
             labels = build_labels(self.puzzle)
 
-            Color(0.85, 0.85, 0.85, 1)
+            Color(*theme["grid_thin"])
             for i in range(n + 1):
                 x = x0 + i * cell
                 Line(points=[x, y0, x, y0 + n * cell], width=max(1, cell * 0.01))
                 y = y0 + i * cell
                 Line(points=[x0, y, x0 + n * cell, y], width=max(1, cell * 0.01))
 
-            Color(0, 0, 0, 1)
+            Color(*theme["grid_thick"])
             w_thick = max(dp(2), cell * 0.05)
             for r in range(n):
                 for c in range(n):
@@ -744,7 +850,7 @@ class KenKenWidget(RelativeLayout):
                         Line(points=[x1, y2, x2, y2], width=w_thick)
 
             if not self.show_solution and self.error_cells:
-                Color(1, 0, 0, 0.22)
+                Color(*theme["error_bg"])
                 for (r, c) in self.error_cells:
                     x1 = x0 + c * cell
                     y1 = y0 + (n - 1 - r) * cell
@@ -755,7 +861,7 @@ class KenKenWidget(RelativeLayout):
                 x1 = x0 + c * cell
                 y2 = y0 + (n - 1 - r) * cell + cell
                 self._draw_text(label, x1 + dp(2), y2 - dp(1), fs_op,
-                                (0.1, 0.1, 0.1, 1), 'tl')
+                                theme["op_text"], 'tl')
 
             fs_num = max(dp(13), cell * 0.45)
             if self.show_solution and self.solution:
@@ -765,14 +871,14 @@ class KenKenWidget(RelativeLayout):
                         y1 = y0 + (n - 1 - r) * cell
                         self._draw_text(str(self.solution[r][c]),
                                         x1 + cell / 2, y1 + cell / 2,
-                                        fs_num, (0.07, 0.27, 0.53, 1), 'center')
+                                        fs_num, theme["num_sol"], 'center')
             elif self.user_grid:
                 for r in range(n):
                     for c in range(n):
                         d = self.user_grid[r][c]
                         if d == 0:
                             continue
-                        color = (0.8, 0.1, 0.1, 1) if (r, c) in self.error_cells else (0.1, 0.1, 0.1, 1)
+                        color = theme["error_text"] if (r, c) in self.error_cells else theme["num_user"]
                         x1 = x0 + c * cell
                         y1 = y0 + (n - 1 - r) * cell
                         self._draw_text(str(d), x1 + cell / 2, y1 + cell / 2,
@@ -782,7 +888,7 @@ class KenKenWidget(RelativeLayout):
                 r, c = self.selected
                 x1 = x0 + c * cell
                 y1 = y0 + (n - 1 - r) * cell
-                Color(1, 0.75, 0, 1)
+                Color(*theme["selected"])
                 Line(rectangle=(x1, y1, cell, cell), width=max(dp(2), cell * 0.05))
 
 
@@ -791,57 +897,50 @@ class KenKenWidget(RelativeLayout):
 class KenKenApp(App):
     def build(self):
         self.title = 'KenKen'
+        self.theme_mode = 'light'
+        self.theme = THEMES[self.theme_mode]
+        self._loading = False
+        self.ui_scale = 1.0
 
-        if platform == 'android':
-            pad = [dp(6), dp(36), dp(6), dp(20)]
-        else:
-            pad = [dp(6), dp(6), dp(6), dp(6)]
+        Window.clearcolor = self.theme['window_bg']
 
-        root = BoxLayout(orientation='vertical', padding=pad, spacing=dp(4))
+        root = BoxLayout(orientation='vertical', spacing=dp(4))
+        self.root_box = root
 
-        # --- Строка 1: параметры ---
-        row1 = BoxLayout(size_hint_y=None, height=dp(38), spacing=dp(4))
-
-        l1 = Label(text='Поле', size_hint_x=None, width=dp(38),
-                   font_size=dp(12), color=TEXT_DARK)
-        self.sp_grid = Spinner(text='9', values=('4', '5', '6', '7', '8', '9'),
-                               size_hint_x=None, width=dp(46), font_size=dp(12))
+        # --- Строка 1: параметры + тема ---
+        self.row1 = BoxLayout(size_hint_y=None, spacing=dp(4))
+        self.lbl_grid = Label(text='Поле', size_hint_x=None)
+        self.sp_grid = Spinner(text='9', values=('4', '5', '6', '7', '8', '9'))
         self.sp_grid.bind(text=self.on_grid_spinner_change)
 
-        l2 = Label(text='Клет.', size_hint_x=None, width=dp(40),
-                   font_size=dp(12), color=TEXT_DARK)
-        self.sp_cage = Spinner(text='3', values=('2', '3', '4', '5', '6'),
-                               size_hint_x=None, width=dp(46), font_size=dp(12))
+        self.lbl_cage = Label(text='Клет.', size_hint_x=None)
+        self.sp_cage = Spinner(text='3', values=('2', '3', '4', '5', '6'))
 
-        l3 = Label(text='Сложн.', size_hint_x=None, width=dp(48),
-                   font_size=dp(12), color=TEXT_DARK)
+        self.lbl_diff = Label(text='Сложн.', size_hint_x=None)
         self.sp_diff = Spinner(text='medium',
                                values=('easy', 'medium', 'hard', 'expert'),
-                               size_hint_x=1, font_size=dp(12))
+                               size_hint_x=1)
 
-        for w in (l1, self.sp_grid, l2, self.sp_cage, l3, self.sp_diff):
-            row1.add_widget(w)
-        root.add_widget(row1)
+        self.btn_theme = FitButton(text='Тема', max_fs=12)
+        self.btn_theme.bind(on_release=self.on_toggle_theme)
+
+        for w in (self.lbl_grid, self.sp_grid, self.lbl_cage, self.sp_cage,
+                  self.lbl_diff, self.sp_diff, self.btn_theme):
+            self.row1.add_widget(w)
+        root.add_widget(self.row1)
 
         # --- Строка 2: операции + генерация ---
-        row2 = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(4))
-        self.tb_add = FitToggleButton(text='+', state='down',
-                                      size_hint_x=None, width=dp(42), max_fs=16)
-        self.tb_sub = FitToggleButton(text='−', state='down',
-                                      size_hint_x=None, width=dp(42), max_fs=16)
-        self.tb_mul = FitToggleButton(text='×', state='down',
-                                      size_hint_x=None, width=dp(42), max_fs=16)
-        self.tb_div = FitToggleButton(text='÷', state='down',
-                                      size_hint_x=None, width=dp(42), max_fs=16)
-        row2.add_widget(self.tb_add)
-        row2.add_widget(self.tb_sub)
-        row2.add_widget(self.tb_mul)
-        row2.add_widget(self.tb_div)
-
+        self.row2 = BoxLayout(size_hint_y=None, spacing=dp(4))
+        self.tb_add = FitToggleButton(text='+', state='down', max_fs=16)
+        self.tb_sub = FitToggleButton(text='−', state='down', max_fs=16)
+        self.tb_mul = FitToggleButton(text='×', state='down', max_fs=16)
+        self.tb_div = FitToggleButton(text='÷', state='down', max_fs=16)
         self.btn_gen = FitButton(text='Сгенерировать', max_fs=15)
         self.btn_gen.bind(on_release=self.on_generate)
-        row2.add_widget(self.btn_gen)
-        root.add_widget(row2)
+
+        for w in (self.tb_add, self.tb_sub, self.tb_mul, self.tb_div, self.btn_gen):
+            self.row2.add_widget(w)
+        root.add_widget(self.row2)
 
         # --- Поле ---
         self.widget = KenKenWidget()
@@ -850,44 +949,130 @@ class KenKenApp(App):
 
         # --- Цифровая панель ---
         self.digit_grid = GridLayout(cols=5, size_hint_y=None,
-                                     height=dp(84), spacing=dp(2), padding=dp(1))
+                                     spacing=dp(2), padding=dp(1))
         root.add_widget(self.digit_grid)
 
         # --- Кнопки действий ---
-        self.btn_row = BoxLayout(size_hint_y=None, height=dp(42),
-                                 spacing=dp(3), padding=dp(1))
+        self.btn_row = BoxLayout(size_hint_y=None, spacing=dp(3), padding=dp(1))
         self.btn_check = FitButton(text='Проверить', max_fs=13)
         self.btn_check.bind(on_release=self.on_check)
-        self.btn_row.add_widget(self.btn_check)
-
         self.btn_clear = FitButton(text='Очистить', max_fs=13)
         self.btn_clear.bind(on_release=self.on_clear)
-        self.btn_row.add_widget(self.btn_clear)
-
         self.tb_hints = FitToggleButton(text='Подсказки: ВКЛ', state='down', max_fs=12)
         self.tb_hints.bind(state=self.on_toggle_hints)
-        self.btn_row.add_widget(self.tb_hints)
-
         self.tb_solution = FitToggleButton(text='Решение', state='normal', max_fs=13)
         self.tb_solution.bind(state=self.on_toggle_solution)
-        self.btn_row.add_widget(self.tb_solution)
-
         self.btn_html = FitButton(text='HTML', max_fs=13, disabled=True)
         self.btn_html.bind(on_release=self.on_save_html)
-        self.btn_row.add_widget(self.btn_html)
 
+        for w in (self.btn_check, self.btn_clear, self.tb_hints, self.tb_solution, self.btn_html):
+            self.btn_row.add_widget(w)
         root.add_widget(self.btn_row)
 
         # --- Статус ---
         self.status = Label(text='Готово к генерации', size_hint_y=None,
-                            height=dp(24), font_size=dp(11),
-                            color=TEXT_DARK,
                             halign='center', valign='middle', shorten=True)
         self.status.bind(size=lambda *a: setattr(self.status, 'text_size', (self.status.width, None)))
         root.add_widget(self.status)
 
+        self.all_buttons = [
+            self.btn_theme, self.tb_add, self.tb_sub, self.tb_mul, self.tb_div,
+            self.btn_gen, self.btn_check, self.btn_clear, self.tb_hints,
+            self.tb_solution, self.btn_html
+        ]
+
         self.rebuild_digits(9)
+        self.apply_responsive()
+        self.apply_theme()
+
+        Window.bind(size=self.on_window_resize)
         return root
+
+    def on_window_resize(self, *args):
+        Clock.unschedule(self._resize_ev)
+        self._resize_ev = Clock.schedule_once(lambda dt: self.apply_responsive(), 0.1)
+
+    def _calc_scale(self):
+        w = Window.width or 400
+        h = Window.height or 700
+        base = min(w, h) / 430.0
+        return max(0.9, min(2.0, base))
+
+    def apply_responsive(self):
+        s = self._calc_scale()
+        self.ui_scale = s
+
+        if platform == 'android':
+            top_pad = dp(36)
+            bottom_pad = dp(20)
+        else:
+            top_pad = dp(6 * s)
+            bottom_pad = dp(6 * s)
+        side_pad = dp(6 * s)
+        self.root_box.padding = [side_pad, top_pad, side_pad, bottom_pad]
+        self.root_box.spacing = dp(4 * s)
+
+        self.row1.height = dp(38 * s)
+        self.row2.height = dp(42 * s)
+        self.btn_row.height = dp(44 * s)
+        self.status.height = dp(24 * s)
+
+        self.lbl_grid.width = dp(36 * s)
+        self.lbl_grid.font_size = dp(12 * s)
+        self.sp_grid.width = dp(46 * s)
+        self.sp_grid.font_size = dp(12 * s)
+
+        self.lbl_cage.width = dp(38 * s)
+        self.lbl_cage.font_size = dp(12 * s)
+        self.sp_cage.width = dp(46 * s)
+        self.sp_cage.font_size = dp(12 * s)
+
+        self.lbl_diff.width = dp(44 * s)
+        self.lbl_diff.font_size = dp(12 * s)
+        self.sp_diff.font_size = dp(12 * s)
+
+        self.btn_theme.width = dp(54 * s)
+
+        for w in (self.tb_add, self.tb_sub, self.tb_mul, self.tb_div):
+            w.width = dp(42 * s)
+
+        self.status.font_size = dp(11 * s)
+
+        for btn in self.all_buttons:
+            btn.update_scale(s)
+
+        self.rebuild_digits(self.widget.n if self.widget.n else int(self.sp_grid.text))
+
+        for d_btn in self.digit_grid.children:
+            if hasattr(d_btn, 'update_scale'):
+                d_btn.update_scale(s)
+
+        self.widget.redraw()
+
+    def apply_theme(self):
+        self.theme = THEMES[self.theme_mode]
+        Window.clearcolor = self.theme['window_bg']
+
+        for lbl in (self.lbl_grid, self.lbl_cage, self.lbl_diff, self.status):
+            lbl.color = self.theme['text']
+
+        for sp in (self.sp_grid, self.sp_cage, self.sp_diff):
+            apply_spinner_theme(sp, self.theme)
+
+        for btn in self.all_buttons:
+            btn.apply_theme(self.theme)
+
+        for d_btn in self.digit_grid.children:
+            if hasattr(d_btn, 'apply_theme'):
+                d_btn.apply_theme(self.theme)
+
+        self.widget.apply_theme(self.theme)
+        self.btn_theme.text = 'Светлая' if self.theme_mode == 'dark' else 'Тёмная'
+
+    def on_toggle_theme(self, *args):
+        self.theme_mode = 'dark' if self.theme_mode == 'light' else 'light'
+        self.apply_theme()
+        self.save_state()
 
     def on_start(self):
         try:
@@ -895,26 +1080,183 @@ class KenKenApp(App):
             request_permissions([Permission.WRITE_EXTERNAL_STORAGE])
         except Exception:
             pass
+        self.load_state()
+
+    def on_pause(self):
+        self.save_state()
+        return True
+
+    def on_stop(self):
+        self.save_state()
+
+    # ---------- Сохранение/загрузка ----------
+
+    def _state_path(self):
+        try:
+            d = self.user_data_dir
+        except Exception:
+            d = get_save_dir()
+        try:
+            os.makedirs(d, exist_ok=True)
+        except Exception:
+            pass
+        return os.path.join(d, 'kenken_state.json')
+
+    def save_state(self):
+        if getattr(self, '_loading', False):
+            return
+        try:
+            data = {
+                'version': 1,
+                'theme': self.theme_mode,
+                'n': int(self.sp_grid.text),
+                'max_cage': int(self.sp_cage.text),
+                'difficulty': self.sp_diff.text,
+                'ops': sorted(list(self.get_ops())),
+                'hints_on': self.tb_hints.state == 'down',
+                'show_solution': bool(self.widget.show_solution),
+                'puzzle': None,
+                'solution': None,
+                'user_grid': None,
+                'selected': list(self.widget.selected) if self.widget.selected else None,
+            }
+            if self.widget.puzzle:
+                data['puzzle'] = [
+                    {
+                        'cells': [[r, c] for r, c in cg['cells']],
+                        'op': cg['op'],
+                        'target': cg['target']
+                    }
+                    for cg in self.widget.puzzle
+                ]
+                data['solution'] = self.widget.solution
+                data['user_grid'] = self.widget.user_grid
+
+            path = self._state_path()
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.replace(tmp, path)
+        except Exception:
+            pass
+
+    def load_state(self):
+        path = self._state_path()
+        if not os.path.exists(path):
+            return
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception:
+            return
+
+        self._loading = True
+        try:
+            if data.get('theme') in ('light', 'dark'):
+                self.theme_mode = data['theme']
+                self.apply_theme()
+
+            n = int(data.get('n', 9))
+            max_cage = int(data.get('max_cage', 3))
+            diff = data.get('difficulty', 'medium')
+            self.sp_grid.text = str(n)
+            self.sp_cage.text = str(max_cage)
+            self.sp_diff.text = diff
+
+            ops = set(data.get('ops', ['+', '-', '*', '/']))
+            self.tb_add.state = 'down' if '+' in ops else 'normal'
+            self.tb_sub.state = 'down' if '-' in ops else 'normal'
+            self.tb_mul.state = 'down' if '*' in ops else 'normal'
+            self.tb_div.state = 'down' if '/' in ops else 'normal'
+
+            hints_on = bool(data.get('hints_on', True))
+            self.tb_hints.state = 'down' if hints_on else 'normal'
+            self.tb_hints.text = 'Подсказки: ВКЛ' if hints_on else 'Подсказки: ВЫКЛ'
+
+            puz_raw = data.get('puzzle')
+            if puz_raw:
+                puzzle = []
+                for cg in puz_raw:
+                    cells = [(int(r), int(c)) for r, c in cg['cells']]
+                    puzzle.append({'cells': cells, 'op': cg['op'], 'target': int(cg['target'])})
+
+                solution = [[int(v) for v in row] for row in data.get('solution', [])]
+                user_grid = [[int(v) for v in row] for row in data.get('user_grid', [])]
+
+                self.widget.set_data(puzzle, solution, n)
+                if len(user_grid) == n and all(len(row) == n for row in user_grid):
+                    self.widget.user_grid = user_grid
+                else:
+                    self.widget.user_grid = [[0] * n for _ in range(n)]
+
+                sel = data.get('selected')
+                if sel and len(sel) == 2:
+                    sr, sc = int(sel[0]), int(sel[1])
+                    if 0 <= sr < n and 0 <= sc < n:
+                        self.widget.selected = (sr, sc)
+
+                show_sol = bool(data.get('show_solution', False))
+                self.widget.show_solution = show_sol
+                self.tb_solution.state = 'down' if show_sol else 'normal'
+
+                self.btn_html.disabled = False
+                self.btn_check.disabled = False
+                self.btn_clear.disabled = False
+                self.tb_solution.disabled = False
+                self.tb_hints.disabled = False
+        finally:
+            self._loading = False
+
+        self.apply_responsive()
+        self.apply_theme()
+        self.update_errors()
+        if self.widget.puzzle and not self.widget.show_solution:
+            self.status.text = 'Прогресс восстановлен'
+
+    # ---------- Интерфейс ----------
+
+    def get_ops(self):
+        ops = set()
+        if self.tb_add.state == 'down':
+            ops.add('+')
+        if self.tb_sub.state == 'down':
+            ops.add('-')
+        if self.tb_mul.state == 'down':
+            ops.add('*')
+        if self.tb_div.state == 'down':
+            ops.add('/')
+        return ops
 
     def on_grid_spinner_change(self, instance, value):
+        if getattr(self, '_loading', False):
+            return
         try:
             n = int(value)
         except Exception:
             return
         if 4 <= n <= 9:
             self.rebuild_digits(n)
+            for d_btn in self.digit_grid.children:
+                if hasattr(d_btn, 'update_scale'):
+                    d_btn.update_scale(self.ui_scale)
+                if hasattr(d_btn, 'apply_theme'):
+                    d_btn.apply_theme(self.theme)
 
     def rebuild_digits(self, n):
         self.digit_grid.clear_widgets()
         for d in range(1, n + 1):
             btn = FitButton(text=str(d), max_fs=18, min_fs=10)
+            btn.ui_scale = self.ui_scale
+            btn.apply_theme(self.theme)
             btn.bind(on_release=lambda inst, digit=d: self.on_digit(digit))
             self.digit_grid.add_widget(btn)
         erase = FitButton(text='Стереть', max_fs=13, min_fs=9)
+        erase.ui_scale = self.ui_scale
+        erase.apply_theme(self.theme)
         erase.bind(on_release=lambda inst: self.on_erase())
         self.digit_grid.add_widget(erase)
         rows = (n + 1 + 4) // 5
-        self.digit_grid.height = rows * dp(40) + dp(4)
+        self.digit_grid.height = rows * dp(40 * self.ui_scale) + dp(4 * self.ui_scale)
 
     def on_digit(self, d):
         if self.btn_gen.disabled:
@@ -933,6 +1275,7 @@ class KenKenApp(App):
         else:
             self.widget.user_grid[r][c] = d
         self.update_errors()
+        self.save_state()
 
     def on_erase(self):
         if self.btn_gen.disabled:
@@ -944,6 +1287,7 @@ class KenKenApp(App):
         r, c = self.widget.selected
         self.widget.user_grid[r][c] = 0
         self.update_errors()
+        self.save_state()
 
     def update_errors(self):
         if not self.widget.puzzle or self.widget.show_solution:
@@ -985,6 +1329,7 @@ class KenKenApp(App):
         else:
             self.status.text = f'Есть ошибки: {len(errors)} клеток'
         self.widget.redraw()
+        self.save_state()
 
     def on_clear(self, *args):
         if self.btn_gen.disabled or not self.widget.puzzle:
@@ -998,9 +1343,10 @@ class KenKenApp(App):
         self.tb_solution.state = 'normal'
         self.status.text = 'Очищено'
         self.widget.redraw()
+        self.save_state()
 
     def on_toggle_solution(self, instance, value):
-        if self.btn_gen.disabled:
+        if getattr(self, '_loading', False) or self.btn_gen.disabled:
             return
         self.widget.show_solution = (value == 'down')
         if self.widget.show_solution:
@@ -1010,8 +1356,11 @@ class KenKenApp(App):
             self.widget.redraw()
         else:
             self.update_errors()
+        self.save_state()
 
     def on_toggle_hints(self, instance, value):
+        if getattr(self, '_loading', False):
+            return
         if value == 'down':
             self.tb_hints.text = 'Подсказки: ВКЛ'
         else:
@@ -1027,6 +1376,7 @@ class KenKenApp(App):
                 total = self.widget.n * self.widget.n
                 self.status.text = f'Подсказки выкл. Заполнено {filled}/{total}'
             self.widget.redraw()
+        self.save_state()
 
     def on_generate(self, *args):
         if self.btn_gen.disabled:
@@ -1034,16 +1384,7 @@ class KenKenApp(App):
         n = int(self.sp_grid.text)
         max_cage = int(self.sp_cage.text)
         diff = self.sp_diff.text
-
-        ops = set()
-        if self.tb_add.state == 'down':
-            ops.add('+')
-        if self.tb_sub.state == 'down':
-            ops.add('-')
-        if self.tb_mul.state == 'down':
-            ops.add('*')
-        if self.tb_div.state == 'down':
-            ops.add('/')
+        ops = self.get_ops()
 
         if not ops:
             self.show_popup('Ошибка', 'Выберите хотя бы одно действие.')
@@ -1081,6 +1422,11 @@ class KenKenApp(App):
         self.widget.show_solution = False
         self.tb_solution.state = 'normal'
         self.rebuild_digits(n)
+        for d_btn in self.digit_grid.children:
+            if hasattr(d_btn, 'update_scale'):
+                d_btn.update_scale(self.ui_scale)
+            if hasattr(d_btn, 'apply_theme'):
+                d_btn.apply_theme(self.theme)
         self.btn_gen.disabled = False
         self.btn_html.disabled = False
         self.btn_check.disabled = False
@@ -1088,6 +1434,7 @@ class KenKenApp(App):
         self.tb_solution.disabled = False
         self.tb_hints.disabled = False
         self.status.text = f'Готово. Узлов: {nodes}, клеток: {len(puzzle)}'
+        self.save_state()
 
     def on_error(self, err):
         self.btn_gen.disabled = False
@@ -1117,13 +1464,15 @@ class KenKenApp(App):
 
             content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
             lbl = Label(text=f'Файл сохранён:\n{path}', halign='center', valign='middle',
-                        font_size=dp(13), color=TEXT_DARK)
+                        font_size=dp(13), color=self.theme['text'])
             lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
             content.add_widget(lbl)
 
             btn_row = BoxLayout(size_hint_y=None, height=dp(42), spacing=dp(10))
             btn_open = FitButton(text='Открыть', max_fs=14)
             btn_ok = FitButton(text='OK', max_fs=14)
+            btn_open.apply_theme(self.theme)
+            btn_ok.apply_theme(self.theme)
             btn_row.add_widget(btn_open)
             btn_row.add_widget(btn_ok)
             content.add_widget(btn_row)
@@ -1147,10 +1496,11 @@ class KenKenApp(App):
     def show_popup(self, title, message):
         content = BoxLayout(orientation='vertical', padding=dp(10), spacing=dp(10))
         lbl = Label(text=str(message), halign='center', valign='middle',
-                    font_size=dp(13), color=TEXT_DARK)
+                    font_size=dp(13), color=self.theme['text'])
         lbl.bind(size=lambda *a: setattr(lbl, 'text_size', (lbl.width, None)))
         content.add_widget(lbl)
         btn = FitButton(text='OK', size_hint_y=None, height=dp(42), max_fs=14)
+        btn.apply_theme(self.theme)
         content.add_widget(btn)
         popup = Popup(title=title, content=content, size_hint=(0.85, 0.4))
         btn.bind(on_release=popup.dismiss)
